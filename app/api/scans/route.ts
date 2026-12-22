@@ -1,5 +1,13 @@
 import { launchScan } from "@/lib/scan-engine";
-import { beginScan, clientKey, endScan, takeRateLimit } from "@/lib/rate-limit";
+import {
+  beginScan,
+  clientKey,
+  endScan,
+  MAX_CLIENT_SCANS_PER_WINDOW,
+  MAX_GLOBAL_SCANS_PER_WINDOW,
+  SCAN_WINDOW_MS,
+  takeRateLimit,
+} from "@/lib/rate-limit";
 import { listTargets } from "@/lib/store";
 import type { ScanModule } from "@/lib/types";
 
@@ -7,11 +15,26 @@ const ALLOWED: ScanModule[] = ["passive", "anchor", "daytona"];
 
 export async function POST(request: Request) {
   const key = clientKey(request);
-  const limit = takeRateLimit(`scans:${key}`, 8, 10 * 60_000);
+  const limit = takeRateLimit(
+    `scans:${key}`,
+    MAX_CLIENT_SCANS_PER_WINDOW,
+    SCAN_WINDOW_MS,
+  );
   if (!limit.ok) {
     return Response.json(
       { error: "Scan rate limit reached. Wait a few minutes." },
       { status: 429, headers: { "retry-after": String(limit.retryAfter) } },
+    );
+  }
+  const globalLimit = takeRateLimit(
+    "scans:global",
+    MAX_GLOBAL_SCANS_PER_WINDOW,
+    SCAN_WINDOW_MS,
+  );
+  if (!globalLimit.ok) {
+    return Response.json(
+      { error: "Scan rate limit reached. Wait a few minutes." },
+      { status: 429, headers: { "retry-after": String(globalLimit.retryAfter) } },
     );
   }
   if (!beginScan(key)) {

@@ -1,5 +1,8 @@
-import { connect as tlsConnect } from "node:tls";
-import { fetchPublic, assertPublicHttpUrl } from "./ssrf";
+import {
+  connectPinnedTls,
+  fetchPublic,
+  resolvePublicTarget,
+} from "./ssrf";
 import type { FindingDraft } from "./types";
 
 function header(headers: Headers, name: string): string {
@@ -56,73 +59,64 @@ function cookieFindings(url: string, headers: Headers): FindingDraft[] {
   return findings;
 }
 
-async function inspectTls(hostname: string): Promise<FindingDraft[]> {
-  return await new Promise((resolve) => {
-    const socket = tlsConnect(
-      {
-        host: hostname,
-        port: 443,
-        servername: hostname,
-        timeout: 6000,
-      },
-      () => {
-        const findings: FindingDraft[] = [];
-        const protocol = socket.getProtocol() ?? "unknown";
-        const cert = socket.getPeerCertificate();
-        if (protocol === "TLSv1" || protocol === "TLSv1.1") {
-          findings.push({
-            severity: "High",
-            category: "TLS",
-            title: `Deprecated TLS protocol ${protocol}`,
-            summary: "The target negotiated a deprecated TLS version.",
-            evidence: `Negotiated protocol: ${protocol}`,
-            affected: `${hostname}:443`,
-            remediation: "Disable TLS 1.0 and TLS 1.1. Prefer TLS 1.2+.",
-            source: "passive",
-            simulated: false,
-          });
-        }
-        if (cert && cert.valid_to) {
-          const expires = Date.parse(cert.valid_to);
-          if (!Number.isNaN(expires) && expires < Date.now()) {
-            findings.push({
-              severity: "Critical",
-              category: "TLS",
-              title: "TLS certificate expired",
-              summary: "The presented certificate is past its validity window.",
-              evidence: `valid_to=${cert.valid_to}; subject=${cert.subject?.CN ?? "unknown"}`,
-              affected: `${hostname}:443`,
-              remediation: "Renew the certificate and automate rotation.",
-              source: "passive",
-              simulated: false,
-            });
-          } else if (
-            !Number.isNaN(expires) &&
-            expires - Date.now() < 14 * 24 * 60 * 60 * 1000
-          ) {
-            findings.push({
-              severity: "Medium",
-              category: "TLS",
-              title: "TLS certificate expires soon",
-              summary: "The certificate expires in less than 14 days.",
-              evidence: `valid_to=${cert.valid_to}`,
-              affected: `${hostname}:443`,
-              remediation: "Renew the certificate before it expires.",
-              source: "passive",
-              simulated: false,
-            });
-          }
-        }
-        socket.end();
-        resolve(findings);
-      },
-    );
-    socket.on("error", () => resolve([]));
-    socket.on("timeout", () => {
-      socket.destroy();
-      resolve([]);
-    });
-  });
+async function inspectTls(
+  hostname: string,
+  address: string,
+): Promise<FindingDraft[] | null> {
+  try {
+    const socket = await connectPinnedTls(hostname, address, 443);
+    const findings: FindingDraft[] = [];
+    const protocol = socket.getProtocol() ?? "unknown";
+    const cert = socket.getPeerCertificate();
+    if (protocol === "TLSv1" || protocol === "TLSv1.1") {
+      findings.push({
+        severity: "High",
+        category: "TLS",
+        title: `Deprecated TLS protocol ${protocol}`,
+        summary: "The target negotiated a deprecated TLS version.",
+        evidence: `Negotiated protocol: ${protocol}`,
+        affected: `${hostname}:443`,
+        remediation: "Disable TLS 1.0 and TLS 1.1. Prefer TLS 1.2+.",
+        source: "passive",
+        simulated: false,
+      });
+    }
+    if (cert && cert.valid_to) {
+      const expires = Date.parse(cert.valid_to);
+      if (!Number.isNaN(expires) && expires < Date.now()) {
+        findings.push({
+          severity: "Critical",
+          category: "TLS",
+          title: "TLS certificate expired",
+          summary: "The presented certificate is past its validity window.",
+          evidence: `valid_to=${cert.valid_to}; subject=${cert.subject?.CN ?? "unknown"}`,
+          affected: `${hostname}:443`,
+          remediation: "Renew the certificate and automate rotation.",
+          source: "passive",
+          simulated: false,
+        });
+      } else if (
+        !Number.isNaN(expires) &&
+        expires - Date.now() < 14 * 24 * 60 * 60 * 1000
+      ) {
+        findings.push({
+          severity: "Medium",
+          category: "TLS",
+          title: "TLS certificate expires soon",
+          summary: "The certificate expires in less than 14 days.",
+          evidence: `valid_to=${cert.valid_to}`,
+          affected: `${hostname}:443`,
+          remediation: "Renew the certificate before it expires.",
+          source: "passive",
+          simulated: false,
+        });
+      }
+    }
+    socket.end();
+    return findings;
+  } catch {
+    return null;
+  }
 }
 
 export async function runPassiveCheck(rawUrl: string): Promise<{
@@ -131,7 +125,8 @@ export async function runPassiveCheck(rawUrl: string): Promise<{
   status: number;
   finalUrl: string;
 }> {
-  const url = await assertPublicHttpUrl(rawUrl);
+  const resolved = await resolvePublicTarget(rawUrl);
+  const url = resolved.url;
   const log: string[] = [];
   const { response, finalUrl } = await fetchPublic(url.toString());
   log.push(`Fetched ${finalUrl} → HTTP ${response.status}`);
@@ -312,7 +307,13 @@ export async function runPassiveCheck(rawUrl: string): Promise<{
   }
 
   if (url.protocol === "https:") {
-    findings.push(...(await inspectTls(url.hostname)));
+    for (const address of resolved.addresses) {
+      const tlsFindings = await inspectTls(url.hostname, address);
+      if (tlsFindings) {
+        findings.push(...tlsFindings);
+        break;
+      }
+    }
   }
 
   if (findings.length === 0) {

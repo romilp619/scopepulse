@@ -4,8 +4,11 @@ const buckets = new Map<string, Bucket>();
 const inflight = new Map<string, number>();
 let globalInflight = 0;
 
-export const MAX_GLOBAL_SCANS = 2;
+export const MAX_GLOBAL_SCANS = 1;
 export const MAX_CLIENT_SCANS = 1;
+export const MAX_CLIENT_SCANS_PER_WINDOW = 3;
+export const MAX_GLOBAL_SCANS_PER_WINDOW = 6;
+export const SCAN_WINDOW_MS = 10 * 60_000;
 
 export function clientKey(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for");

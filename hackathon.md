@@ -13,7 +13,7 @@
 - **Auth:** none
 - **AI models:** none
 - **Started:** 2026-12-22T12:09:34Z
-- **Last updated:** 2026-12-22T12:20:00Z
+- **Last updated:** 2026-12-22T12:35:00Z
 
 ## Partner evidence
 
@@ -33,5 +33,8 @@ Added live passive header, cookie, TLS, and security.txt checks, plus Daytona sa
 ### 2026-12-22 - 67de52a
 Shipped the workbench UI: authorized scan launcher, pipeline stepper, filterable triage board, finding drawer, and Markdown/JSON export. Convex realtime queries drive the board when a deployment URL is set (`components/Workbench.tsx`, `components/WorkbenchLoader.tsx`, `app/providers.tsx`).
 
-### 2026-12-22 - working tree
+### 2026-12-22 - 810d075
 Moved Convex access onto the app server, kept the workbench on `/api/state`, and held scan slots until each run finishes (`lib/store.ts`, `components/WorkbenchLoader.tsx`, `app/api/scans/route.ts`, `convex/http.ts`).
+
+### 2026-12-22 - working tree
+Pinned passive HTTP and TLS checks to the addresses resolved during target validation, and lowered scan quotas (`lib/ssrf.ts`, `lib/passive.ts`, `app/api/scans/route.ts`).
