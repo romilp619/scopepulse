@@ -13,7 +13,7 @@
 - **Auth:** none
 - **AI models:** none
 - **Started:** 2026-12-22T12:09:34Z
-- **Last updated:** 2026-12-22T13:05:00Z
+- **Last updated:** 2026-12-22T13:08:00Z
 
 ## Partner evidence
 
@@ -42,5 +42,5 @@ Pinned passive HTTP and TLS checks to the addresses resolved during target valid
 ### 2026-12-22 - ae269d6
 Redesigned the workbench as a field console with a scope rail, posture gauge, custom scan controls, and a full-width findings table (`components/Workbench.tsx`, `app/globals.css`, `app/layout.tsx`).
 
-### 2026-12-22
+### 2026-12-22 - 180e163
 Added GSAP console motion for the boot sequence, posture gauge, live scan radar, findings stagger, and evidence drawers (`components/Workbench.tsx`, `components/ScopeMark.tsx`).
