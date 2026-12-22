@@ -19,6 +19,7 @@ export async function launchScan(input: {
   targetId: string;
   targetUrl: string;
   modules: ScanModule[];
+  onDone?: () => void;
 }): Promise<Scan> {
   const mode = currentRunMode();
   const scan = await createScan({
@@ -27,15 +28,19 @@ export async function launchScan(input: {
     mode,
   });
 
-  void executeScan(scan, input.modules).catch(async (error: unknown) => {
-    Sentry.captureException(error);
-    await appendScanEvent(scan.id, {
-      stage: scan.stage,
-      status: "failed",
-      message: error instanceof Error ? error.message : "Scan failed.",
-      error: error instanceof Error ? error.message : "Scan failed.",
+  void executeScan(scan, input.modules)
+    .catch(async (error: unknown) => {
+      Sentry.captureException(error);
+      await appendScanEvent(scan.id, {
+        stage: scan.stage,
+        status: "failed",
+        message: error instanceof Error ? error.message : "Scan failed.",
+        error: error instanceof Error ? error.message : "Scan failed.",
+      });
+    })
+    .finally(() => {
+      input.onDone?.();
     });
-  });
 
   return scan;
 }

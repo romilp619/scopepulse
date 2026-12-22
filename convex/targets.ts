@@ -1,7 +1,7 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
-export const list = query({
+export const list = internalQuery({
   args: {},
   handler: async (ctx) => {
     const rows = await ctx.db.query("targets").collect();
@@ -9,7 +9,7 @@ export const list = query({
   },
 });
 
-export const add = mutation({
+export const add = internalMutation({
   args: {
     url: v.string(),
     label: v.string(),

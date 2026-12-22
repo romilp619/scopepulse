@@ -14,12 +14,18 @@ export async function POST(request: Request) {
       { status: 429, headers: { "retry-after": String(limit.retryAfter) } },
     );
   }
-  if (!beginScan(key, 1)) {
+  if (!beginScan(key)) {
     return Response.json(
-      { error: "A scan is already running for this client." },
+      { error: "A scan is already running. Wait for it to finish." },
       { status: 409 },
     );
   }
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    endScan(key);
+  };
   try {
     const body = (await request.json()) as {
       targetId?: string;
@@ -27,6 +33,7 @@ export async function POST(request: Request) {
       authorized?: boolean;
     };
     if (!body.authorized) {
+      release();
       return Response.json(
         { error: "Confirm authorized scope before launching a scan." },
         { status: 400 },
@@ -39,9 +46,11 @@ export async function POST(request: Request) {
     const targets = await listTargets();
     const target = targets.find((item) => item.id === body.targetId);
     if (!target) {
+      release();
       return Response.json({ error: "Target not found." }, { status: 404 });
     }
     if (!target.authorized) {
+      release();
       return Response.json(
         { error: "Target is not marked as authorized." },
         { status: 400 },
@@ -51,18 +60,16 @@ export async function POST(request: Request) {
       targetId: target.id,
       targetUrl: target.url,
       modules,
+      onDone: release,
     });
     return Response.json({ scan });
   } catch (error) {
+    release();
     return Response.json(
       {
         error: error instanceof Error ? error.message : "Could not launch scan.",
       },
       { status: 400 },
     );
-  } finally {
-    // The scan continues asynchronously; release the slot after a short window
-    // so the UI can follow progress without blocking the next authorized run forever.
-    setTimeout(() => endScan(key), 1500);
   }
 }

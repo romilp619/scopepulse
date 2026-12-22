@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
 const scanModule = v.union(
   v.literal("passive"),
@@ -15,7 +15,7 @@ const scanStage = v.union(
   v.literal("Complete"),
 );
 
-export const list = query({
+export const list = internalQuery({
   args: {},
   handler: async (ctx) => {
     const rows = await ctx.db.query("scans").withIndex("by_started").collect();
@@ -23,14 +23,14 @@ export const list = query({
   },
 });
 
-export const get = query({
+export const get = internalQuery({
   args: { scanId: v.id("scans") },
   handler: async (ctx, args) => {
     return await ctx.db.get(args.scanId);
   },
 });
 
-export const create = mutation({
+export const create = internalMutation({
   args: {
     targetId: v.id("targets"),
     modules: v.array(scanModule),
@@ -67,7 +67,7 @@ export const create = mutation({
   },
 });
 
-export const appendEvent = mutation({
+export const appendEvent = internalMutation({
   args: {
     scanId: v.id("scans"),
     stage: scanStage,

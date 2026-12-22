@@ -13,7 +13,7 @@ Open [http://localhost:3000](http://localhost:3000). Sample targets and findings
 
 ## Partner stack
 
-- **Convex** — `convex/` schema, queries, mutations, actions, and HTTP routes. Set `CONVEX_URL` or `NEXT_PUBLIC_CONVEX_URL` for reactive sync.
+- **Convex** — `convex/` schema, internal queries, mutations, actions, and HTTP health route. Set server-only `CONVEX_URL` and `CONVEX_DEPLOY_KEY` to use Convex from the app server.
 - **Daytona** — isolated sandbox audits via `@daytona/sdk` when `DAYTONA_API_KEY` is set.
 - **Anchor Browser** — cloud browser DOM and script inspection when `ANCHOR_API_KEY` or `ANCHORBROWSER_API_KEY` is set.
 - **Sentry** — `@sentry/nextjs` and `@sentry/react` initialize from `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN`.

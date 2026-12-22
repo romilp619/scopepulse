@@ -1,6 +1,6 @@
-import { mutation } from "./_generated/server";
+import { internalMutation } from "./_generated/server";
 
-export const ensureSampleData = mutation({
+export const ensureSampleData = internalMutation({
   args: {},
   handler: async (ctx) => {
     const existing = await ctx.db.query("targets").take(1);

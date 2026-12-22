@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
 const severity = v.union(
   v.literal("Critical"),
@@ -26,7 +26,7 @@ const triage = v.union(
   v.literal("False Positive"),
 );
 
-export const list = query({
+export const list = internalQuery({
   args: {
     scanId: v.optional(v.id("scans")),
   },
@@ -41,7 +41,7 @@ export const list = query({
   },
 });
 
-export const insertMany = mutation({
+export const insertMany = internalMutation({
   args: {
     scanId: v.id("scans"),
     findings: v.array(
@@ -83,7 +83,7 @@ export const insertMany = mutation({
   },
 });
 
-export const updateStatus = mutation({
+export const updateStatus = internalMutation({
   args: {
     findingId: v.id("findings"),
     status: triage,

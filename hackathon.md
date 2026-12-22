@@ -9,15 +9,15 @@
 - **Convex deployment:** not deployed
 - **Components:** none
 - **Partner stack:** convex, daytona, sentry, anchorbrowser
-- **Convex features:** schema, indexes, queries, mutations, actions, HTTP actions, realtime queries
+- **Convex features:** schema, indexes, internal queries, internal mutations, internal actions, HTTP actions
 - **Auth:** none
 - **AI models:** none
 - **Started:** 2026-12-22T12:09:34Z
-- **Last updated:** 2026-12-22T12:09:34Z
+- **Last updated:** 2026-12-22T12:20:00Z
 
 ## Partner evidence
 
-- **Convex:** schema, indexes, queries, mutations, actions, HTTP routes, seed data, and React hooks (`convex/schema.ts`, `convex/targets.ts`, `convex/scans.ts`, `convex/findings.ts`, `convex/actions.ts`, `convex/http.ts`, `convex/seed.ts`, `components/WorkbenchLoader.tsx`, `app/providers.tsx`)
+- **Convex:** schema, indexes, internal queries, mutations, actions, HTTP health route, and seed data (`convex/schema.ts`, `convex/targets.ts`, `convex/scans.ts`, `convex/findings.ts`, `convex/actions.ts`, `convex/http.ts`, `convex/seed.ts`, `lib/store.ts`)
 - **Daytona:** isolated sandbox create, read-only audit exec, JSON findings parse, and teardown (`lib/daytona.ts`, `lib/scan-engine.ts`)
 - **Sentry:** Next.js and React SDK init, error boundary, scan breadcrumbs and spans (`instrumentation.ts`, `instrumentation-client.ts`, `sentry.server.config.ts`, `sentry.edge.config.ts`, `sentry.config.ts`, `app/providers.tsx`, `app/global-error.tsx`, `lib/scan-engine.ts`)
 - **Anchor Browser:** cloud session create, CDP DOM/script/CSP/console inspection, and session delete (`lib/anchor.ts`, `lib/scan-engine.ts`)
@@ -32,3 +32,6 @@ Added live passive header, cookie, TLS, and security.txt checks, plus Daytona sa
 
 ### 2026-12-22 - 67de52a
 Shipped the workbench UI: authorized scan launcher, pipeline stepper, filterable triage board, finding drawer, and Markdown/JSON export. Convex realtime queries drive the board when a deployment URL is set (`components/Workbench.tsx`, `components/WorkbenchLoader.tsx`, `app/providers.tsx`).
+
+### 2026-12-22 - working tree
+Moved Convex access onto the app server, kept the workbench on `/api/state`, and held scan slots until each run finishes (`lib/store.ts`, `components/WorkbenchLoader.tsx`, `app/api/scans/route.ts`, `convex/http.ts`).

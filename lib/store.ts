@@ -1,7 +1,7 @@
 import { ConvexHttpClient } from "convex/browser";
-import { api } from "@/convex/_generated/api";
+import { internal } from "@/convex/_generated/api";
 import { sql } from "./db";
-import { convexUrl } from "./env";
+import { convexAdminKey, convexUrl } from "./env";
 import { newId } from "./ids";
 import { SAMPLE_FINDINGS, SAMPLE_SCANS, SAMPLE_TARGETS } from "./seed-data";
 import type {
@@ -114,10 +114,63 @@ function mapFinding(row: FindingRow): Finding {
   };
 }
 
-function convexClient(): ConvexHttpClient | null {
+type ConvexTarget = {
+  _id: string;
+  url: string;
+  label: string;
+  authorized: boolean;
+  sample: boolean;
+  createdAt: number;
+};
+
+type ConvexScan = {
+  _id: string;
+  targetId: string;
+  targetUrl: string;
+  status: ScanStatus;
+  stage: ScanStage;
+  modules: ScanModule[];
+  mode: RunMode;
+  events: ScanEvent[];
+  startedAt: number;
+  completedAt?: number;
+  error?: string;
+};
+
+type ConvexFinding = {
+  _id: string;
+  scanId: string;
+  targetId: string;
+  targetUrl: string;
+  severity: Finding["severity"];
+  category: Finding["category"];
+  title: string;
+  summary: string;
+  evidence: string;
+  affected: string;
+  remediation: string;
+  status: TriageStatus;
+  source: Finding["source"];
+  simulated: boolean;
+  createdAt: number;
+};
+
+type AdminConvexClient = {
+  query: (ref: unknown, args: unknown) => Promise<unknown>;
+  mutation: (ref: unknown, args: unknown) => Promise<unknown>;
+};
+
+function convexClient(): AdminConvexClient | null {
   const url = convexUrl();
-  if (!url) return null;
-  return new ConvexHttpClient(url);
+  const adminKey = convexAdminKey();
+  if (!url || !adminKey) return null;
+  const client = new ConvexHttpClient(url) as ConvexHttpClient & {
+    setAdminAuth: (token: string) => void;
+    query: (ref: unknown, args: unknown) => Promise<unknown>;
+    mutation: (ref: unknown, args: unknown) => Promise<unknown>;
+  };
+  client.setAdminAuth(adminKey);
+  return client;
 }
 
 async function ensureSqlSeed(): Promise<void> {
@@ -187,8 +240,8 @@ async function ensureSqlSeed(): Promise<void> {
 export async function listTargets(): Promise<Target[]> {
   const client = convexClient();
   if (client) {
-    await client.mutation(api.seed.ensureSampleData, {});
-    const rows = await client.query(api.targets.list, {});
+    await client.mutation(internal.seed.ensureSampleData, {});
+    const rows = (await client.query(internal.targets.list, {})) as ConvexTarget[];
     return rows.map((row) => ({
       id: row._id,
       url: row.url,
@@ -208,12 +261,12 @@ export async function listTargets(): Promise<Target[]> {
 export async function addTarget(url: string, label: string): Promise<Target> {
   const client = convexClient();
   if (client) {
-    const id = await client.mutation(api.targets.add, {
+    const id = (await client.mutation(internal.targets.add, {
       url,
       label,
       authorized: true,
-    });
-    const rows = await client.query(api.targets.list, {});
+    })) as string;
+    const rows = (await client.query(internal.targets.list, {})) as ConvexTarget[];
     const row = rows.find((item) => item._id === id);
     if (!row) throw new Error("Failed to store target.");
     return {
@@ -256,8 +309,8 @@ export async function addTarget(url: string, label: string): Promise<Target> {
 export async function listScans(): Promise<Scan[]> {
   const client = convexClient();
   if (client) {
-    await client.mutation(api.seed.ensureSampleData, {});
-    const rows = await client.query(api.scans.list, {});
+    await client.mutation(internal.seed.ensureSampleData, {});
+    const rows = (await client.query(internal.scans.list, {})) as ConvexScan[];
     return rows.map((row) => ({
       id: row._id,
       targetId: row.targetId,
@@ -291,12 +344,14 @@ export async function createScan(input: {
 }): Promise<Scan> {
   const client = convexClient();
   if (client) {
-    const id = await client.mutation(api.scans.create, {
+    const id = (await client.mutation(internal.scans.create, {
       targetId: input.targetId as never,
       modules: input.modules,
       mode: input.mode,
-    });
-    const scan = await client.query(api.scans.get, { scanId: id });
+    })) as string;
+    const scan = (await client.query(internal.scans.get, { scanId: id })) as
+      | ConvexScan
+      | null;
     if (!scan) throw new Error("Failed to create scan.");
     return {
       id: scan._id,
@@ -363,7 +418,7 @@ export async function appendScanEvent(
 ): Promise<void> {
   const client = convexClient();
   if (client) {
-    await client.mutation(api.scans.appendEvent, {
+    await client.mutation(internal.scans.appendEvent, {
       scanId: scanId as never,
       stage: update.stage,
       status: update.status,
@@ -405,11 +460,11 @@ export async function appendScanEvent(
 export async function listFindings(scanId?: string): Promise<Finding[]> {
   const client = convexClient();
   if (client) {
-    await client.mutation(api.seed.ensureSampleData, {});
-    const rows = await client.query(
-      api.findings.list,
+    await client.mutation(internal.seed.ensureSampleData, {});
+    const rows = (await client.query(
+      internal.findings.list,
       scanId ? { scanId: scanId as never } : {},
-    );
+    )) as ConvexFinding[];
     return rows.map((row) => ({
       id: row._id,
       scanId: row.scanId,
@@ -445,7 +500,7 @@ export async function insertFindings(
   if (drafts.length === 0) return;
   const client = convexClient();
   if (client) {
-    await client.mutation(api.findings.insertMany, {
+    await client.mutation(internal.findings.insertMany, {
       scanId: scanId as never,
       findings: drafts,
     });
@@ -484,7 +539,7 @@ export async function updateFindingStatus(
 ): Promise<void> {
   const client = convexClient();
   if (client) {
-    await client.mutation(api.findings.updateStatus, {
+    await client.mutation(internal.findings.updateStatus, {
       findingId: findingId as never,
       status,
     });

@@ -7,11 +7,15 @@ function firstDefined(...values: Array<string | undefined>): string {
 }
 
 export function convexUrl(): string {
-  return firstDefined(
-    process.env.CONVEX_URL,
-    process.env.NEXT_PUBLIC_CONVEX_URL,
-    process.env.VITE_CONVEX_URL,
-  );
+  return firstDefined(process.env.CONVEX_URL);
+}
+
+export function convexAdminKey(): string {
+  return firstDefined(process.env.CONVEX_DEPLOY_KEY);
+}
+
+export function convexLive(): boolean {
+  return convexUrl() !== "" && convexAdminKey() !== "";
 }
 
 export function sentryDsn(): string {
@@ -39,11 +43,10 @@ export function anchorApiKey(): string {
 
 export function publicRuntimeConfig() {
   return {
-    convexUrl: convexUrl(),
     sentryDsn: sentryDsn(),
     daytonaLive: daytonaApiKey() !== "",
     anchorLive: anchorApiKey() !== "",
     sentryLive: sentryDsn() !== "",
-    convexLive: convexUrl() !== "",
+    convexLive: convexLive(),
   };
 }

@@ -1,16 +1,7 @@
 "use client";
 
-import { useMutation, useQuery } from "convex/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useConvexReady } from "@/app/providers";
-import { api } from "@/convex/_generated/api";
-import type {
-  Finding,
-  Scan,
-  Target,
-  TriageStatus,
-  WorkbenchState,
-} from "@/lib/types";
+import { useCallback, useEffect, useState } from "react";
+import type { TriageStatus, WorkbenchState } from "@/lib/types";
 import { emptyState, Workbench } from "./Workbench";
 
 async function fetchState(): Promise<WorkbenchState> {
@@ -19,7 +10,7 @@ async function fetchState(): Promise<WorkbenchState> {
   return (await response.json()) as WorkbenchState;
 }
 
-function useFallbackState(enabled: boolean) {
+function useWorkbenchState() {
   const [state, setState] = useState<WorkbenchState>(emptyState());
   const [error, setError] = useState("");
 
@@ -27,14 +18,12 @@ function useFallbackState(enabled: boolean) {
     try {
       const next = await fetchState();
       setState(next);
-      setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Load failed.");
     }
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
     let cancelled = false;
     const load = () => {
       fetch("/api/state", { cache: "no-store" })
@@ -45,7 +34,6 @@ function useFallbackState(enabled: boolean) {
         .then((next) => {
           if (!cancelled) {
             setState(next);
-            setError("");
           }
         })
         .catch((err: unknown) => {
@@ -60,13 +48,13 @@ function useFallbackState(enabled: boolean) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [enabled]);
+  }, []);
 
   return { state, error, refresh, setError };
 }
 
-function FallbackWorkbench() {
-  const { state, error, refresh, setError } = useFallbackState(true);
+export function WorkbenchLoader() {
+  const { state, error, refresh, setError } = useWorkbenchState();
   const [busy, setBusy] = useState(false);
 
   return (
@@ -76,6 +64,7 @@ function FallbackWorkbench() {
       error={error}
       onAddTarget={async ({ url, label, authorized }) => {
         setBusy(true);
+        setError("");
         try {
           const response = await fetch("/api/targets", {
             method: "POST",
@@ -93,6 +82,7 @@ function FallbackWorkbench() {
       }}
       onLaunch={async ({ targetId, modules, authorized }) => {
         setBusy(true);
+        setError("");
         try {
           const response = await fetch("/api/scans", {
             method: "POST",
@@ -124,7 +114,7 @@ function FallbackWorkbench() {
           setBusy(false);
         }
       }}
-      onTriage={async (findingId, status) => {
+      onTriage={async (findingId: string, status: TriageStatus) => {
         const response = await fetch(`/api/findings/${findingId}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
@@ -138,147 +128,4 @@ function FallbackWorkbench() {
       }}
     />
   );
-}
-
-function ConvexWorkbench() {
-  const seed = useMutation(api.seed.ensureSampleData);
-  const updateStatus = useMutation(api.findings.updateStatus);
-  const targetsQuery = useQuery(api.targets.list, {});
-  const scansQuery = useQuery(api.scans.list, {});
-  const findingsQuery = useQuery(api.findings.list, {});
-  const [partners, setPartners] = useState<WorkbenchState["partners"]>([]);
-  const [mode, setMode] = useState<WorkbenchState["mode"]>("passive");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    void seed({});
-    fetch("/api/config")
-      .then((response) => response.json())
-      .then((config: { partners: WorkbenchState["partners"]; mode: WorkbenchState["mode"] }) => {
-        setPartners(config.partners);
-        setMode(config.mode);
-      })
-      .catch(() => undefined);
-  }, [seed]);
-
-  const state: WorkbenchState = useMemo(() => {
-    const targets: Target[] = (targetsQuery ?? []).map((row) => ({
-      id: row._id,
-      url: row.url,
-      label: row.label,
-      authorized: row.authorized,
-      sample: row.sample,
-      createdAt: row.createdAt,
-    }));
-    const scans: Scan[] = (scansQuery ?? []).map((row) => ({
-      id: row._id,
-      targetId: row.targetId,
-      targetUrl: row.targetUrl,
-      status: row.status,
-      stage: row.stage,
-      modules: row.modules,
-      mode: row.mode,
-      events: row.events,
-      startedAt: row.startedAt,
-      completedAt: row.completedAt,
-      error: row.error,
-    }));
-    const findings: Finding[] = (findingsQuery ?? []).map((row) => ({
-      id: row._id,
-      scanId: row.scanId,
-      targetId: row.targetId,
-      targetUrl: row.targetUrl,
-      severity: row.severity,
-      category: row.category,
-      title: row.title,
-      summary: row.summary,
-      evidence: row.evidence,
-      affected: row.affected,
-      remediation: row.remediation,
-      status: row.status,
-      source: row.source,
-      simulated: row.simulated,
-      createdAt: row.createdAt,
-    }));
-    return {
-      mode,
-      convexLive: true,
-      partners,
-      targets,
-      scans,
-      findings,
-    };
-  }, [targetsQuery, scansQuery, findingsQuery, partners, mode]);
-
-  return (
-    <Workbench
-      state={state}
-      busy={busy}
-      error={error}
-      onAddTarget={async ({ url, label, authorized }) => {
-        setBusy(true);
-        try {
-          const response = await fetch("/api/targets", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ url, label, authorized }),
-          });
-          const body = (await response.json()) as { error?: string };
-          if (!response.ok) throw new Error(body.error ?? "Could not add target.");
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Could not add target.");
-        } finally {
-          setBusy(false);
-        }
-      }}
-      onLaunch={async ({ targetId, modules, authorized }) => {
-        setBusy(true);
-        try {
-          const response = await fetch("/api/scans", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ targetId, modules, authorized }),
-          });
-          const body = (await response.json()) as {
-            error?: string;
-            scan?: { id: string };
-          };
-          if (!response.ok) throw new Error(body.error ?? "Could not launch scan.");
-          return body.scan?.id;
-        } catch (err) {
-          setError(err instanceof Error ? err.message : "Could not launch scan.");
-        } finally {
-          setBusy(false);
-        }
-      }}
-      onTriage={async (findingId: string, status: TriageStatus) => {
-        await updateStatus({ findingId: findingId as never, status });
-      }}
-    />
-  );
-}
-
-export function WorkbenchLoader() {
-  const convexReady = useConvexReady();
-  const [convexConfigured, setConvexConfigured] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    fetch("/api/config")
-      .then((response) => response.json())
-      .then((config: { convexUrl?: string }) => {
-        setConvexConfigured(Boolean(config.convexUrl));
-      })
-      .catch(() => setConvexConfigured(false));
-  }, []);
-
-  if (convexConfigured === null || (convexConfigured && !convexReady)) {
-    return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-[#8ea0b8]">
-        Loading ScopePulse…
-      </div>
-    );
-  }
-
-  return convexConfigured ? <ConvexWorkbench /> : <FallbackWorkbench />;
 }

@@ -1,6 +1,6 @@
 import { anchorConfigured } from "./anchor";
 import { daytonaConfigured } from "./daytona";
-import { convexUrl, sentryDsn } from "./env";
+import { convexLive, sentryDsn } from "./env";
 import type { PartnerStatus, RunMode } from "./types";
 
 export function currentRunMode(): RunMode {
@@ -12,7 +12,7 @@ export function currentRunMode(): RunMode {
 }
 
 export function partnerStatuses(): PartnerStatus[] {
-  const convexLive = convexUrl() !== "";
+  const convexReady = convexLive();
   const daytonaLive = daytonaConfigured();
   const anchorLive = anchorConfigured();
   const sentryLive = sentryDsn() !== "";
@@ -20,10 +20,10 @@ export function partnerStatuses(): PartnerStatus[] {
     {
       id: "convex",
       name: "Convex",
-      state: convexLive ? "live" : "ready",
-      detail: convexLive
-        ? "Reactive queries and mutations are connected."
-        : "Fallback store is active until CONVEX_URL is set. convex/ schema and functions are checked in.",
+      state: convexReady ? "live" : "ready",
+      detail: convexReady
+        ? "Server-side Convex queries and mutations are connected."
+        : "Fallback store is active until Convex is connected on the server. convex/ schema and functions are checked in.",
     },
     {
       id: "daytona",

@@ -2,6 +2,10 @@ type Bucket = { count: number; resetAt: number };
 
 const buckets = new Map<string, Bucket>();
 const inflight = new Map<string, number>();
+let globalInflight = 0;
+
+export const MAX_GLOBAL_SCANS = 2;
+export const MAX_CLIENT_SCANS = 1;
 
 export function clientKey(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for");
@@ -27,10 +31,12 @@ export function takeRateLimit(
   return { ok: true, retryAfter: 0 };
 }
 
-export function beginScan(key: string, maxConcurrent = 1): boolean {
+export function beginScan(key: string, maxConcurrent = MAX_CLIENT_SCANS): boolean {
   const current = inflight.get(key) ?? 0;
   if (current >= maxConcurrent) return false;
+  if (globalInflight >= MAX_GLOBAL_SCANS) return false;
   inflight.set(key, current + 1);
+  globalInflight += 1;
   return true;
 }
 
@@ -38,4 +44,5 @@ export function endScan(key: string): void {
   const current = inflight.get(key) ?? 0;
   if (current <= 1) inflight.delete(key);
   else inflight.set(key, current - 1);
+  if (globalInflight > 0) globalInflight -= 1;
 }

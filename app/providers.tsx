@@ -1,21 +1,7 @@
 "use client";
 
 import * as Sentry from "@sentry/react";
-import { ConvexProvider, ConvexReactClient } from "convex/react";
-import {
-  createContext,
-  ReactNode,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
-
-export const ConvexReadyContext = createContext(false);
-
-export function useConvexReady() {
-  return useContext(ConvexReadyContext);
-}
+import { ReactNode, useEffect } from "react";
 
 function ErrorFallback() {
   return (
@@ -27,13 +13,10 @@ function ErrorFallback() {
 }
 
 export function Providers({ children }: { children: ReactNode }) {
-  const [convexUrl, setConvexUrl] = useState("");
-
   useEffect(() => {
     fetch("/api/config")
       .then((response) => response.json())
-      .then((config: { convexUrl?: string; sentryDsn?: string }) => {
-        if (config.convexUrl) setConvexUrl(config.convexUrl);
+      .then((config: { sentryDsn?: string }) => {
         if (config.sentryDsn) {
           Sentry.init({
             dsn: config.sentryDsn,
@@ -45,20 +28,7 @@ export function Providers({ children }: { children: ReactNode }) {
       .catch(() => undefined);
   }, []);
 
-  const client = useMemo(
-    () => (convexUrl ? new ConvexReactClient(convexUrl) : null),
-    [convexUrl],
-  );
-
-  const tree = client ? (
-    <ConvexProvider client={client}>
-      <ConvexReadyContext.Provider value={true}>{children}</ConvexReadyContext.Provider>
-    </ConvexProvider>
-  ) : (
-    <ConvexReadyContext.Provider value={false}>{children}</ConvexReadyContext.Provider>
-  );
-
   return (
-    <Sentry.ErrorBoundary fallback={<ErrorFallback />}>{tree}</Sentry.ErrorBoundary>
+    <Sentry.ErrorBoundary fallback={<ErrorFallback />}>{children}</Sentry.ErrorBoundary>
   );
 }
