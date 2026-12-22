@@ -94,9 +94,8 @@ input:focus-visible,
   flex: none;
 }
 
-.brand-mark.live .sweep {
+.brand-mark .sweep {
   transform-origin: 16px 16px;
-  animation: sweep 1.6s linear infinite;
 }
 
 .wordmark {
@@ -660,9 +659,10 @@ table.findings tbody tr:focus-visible {
   50% { opacity: 0.35; }
 }
 
-@keyframes sweep {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+@media (prefers-reduced-motion: reduce) {
+  .step .pulse-dot {
+    animation: none;
+  }
 }
 
 @media (max-width: 960px) {

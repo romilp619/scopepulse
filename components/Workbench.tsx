@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useGSAP } from "@gsap/react";
+import gsap from "gsap";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   Category,
   Finding,
@@ -13,6 +15,12 @@ import type {
 } from "@/lib/types";
 import { CATEGORIES, SCAN_STAGES, SEVERITIES, TRIAGE_STATUSES } from "@/lib/types";
 import { ScopeMark } from "./ScopeMark";
+
+gsap.registerPlugin(useGSAP);
+
+function prefersReducedMotion() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 type Props = {
   state: WorkbenchState;
@@ -138,6 +146,17 @@ export function Workbench({
   const [addOpen, setAddOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(true);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const sweepRef = useRef<SVGGElement>(null);
+  const gaugeArcRef = useRef<SVGPathElement>(null);
+  const gaugeScoreRef = useRef<SVGTextElement>(null);
+  const findingOverlayRef = useRef<HTMLDivElement>(null);
+  const findingDrawerRef = useRef<HTMLElement>(null);
+  const stackOverlayRef = useRef<HTMLDivElement>(null);
+  const stackDrawerRef = useRef<HTMLElement>(null);
+  const bootedRef = useRef(false);
+  const displayedScoreRef = useRef(0);
+  const lastLogCountRef = useRef(0);
 
   const selected = state.targets.find((target) => target.id === selectedTarget);
   const targetScans = state.scans.filter((scan) => scan.targetId === selectedTarget);
@@ -179,17 +198,323 @@ export function Workbench({
     severityCounts.reduce((sum, item) => sum + item.count, 0),
   );
 
+  const { contextSafe } = useGSAP({ scope: containerRef });
+
+  const pulseButton = (target: EventTarget | null) => {
+    contextSafe(() => {
+      if (!(target instanceof HTMLElement) || prefersReducedMotion()) return;
+      gsap.fromTo(
+        target,
+        { scale: 0.98 },
+        { scale: 1, duration: 0.18, ease: "power3.out", overwrite: "auto" },
+      );
+    })();
+  };
+
+  const closeFinding = () => {
+    contextSafe(() => {
+      const overlay = findingOverlayRef.current;
+      const drawer = findingDrawerRef.current;
+      if (!overlay || !drawer || prefersReducedMotion()) {
+        setOpenFinding(null);
+        return;
+      }
+      gsap
+        .timeline({
+          defaults: { duration: 0.22, ease: "power3.out" },
+          onComplete: () => setOpenFinding(null),
+        })
+        .to(drawer, { x: 28, opacity: 0 })
+        .to(overlay, { opacity: 0 }, "<");
+    })();
+  };
+
+  const closeStack = () => {
+    contextSafe(() => {
+      const overlay = stackOverlayRef.current;
+      const drawer = stackDrawerRef.current;
+      if (!overlay || !drawer || prefersReducedMotion()) {
+        setStackOpen(false);
+        return;
+      }
+      gsap
+        .timeline({
+          defaults: { duration: 0.22, ease: "power3.out" },
+          onComplete: () => setStackOpen(false),
+        })
+        .to(drawer, { x: 28, opacity: 0 })
+        .to(overlay, { opacity: 0 }, "<");
+    })();
+  };
+
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          reduce: "(prefers-reduced-motion: reduce)",
+          motion: "(prefers-reduced-motion: no-preference)",
+        },
+        (context) => {
+          if (bootedRef.current || state.targets.length === 0) return;
+          bootedRef.current = true;
+          if (context.conditions?.reduce) return;
+          const timeline = gsap.timeline({
+            defaults: { duration: 0.45, ease: "power3.out" },
+          });
+          timeline
+            .from(".topbar", { y: -8, opacity: 0, duration: 0.28 })
+            .from(
+              ".target-item",
+              { y: 8, opacity: 0, stagger: 0.04, duration: 0.26 },
+              "<0.06",
+            )
+            .from(".hero", { y: 10, opacity: 0, duration: 0.3 }, "<0.06")
+            .from(
+              ".step",
+              { y: 6, opacity: 0, stagger: 0.035, duration: 0.22 },
+              "<0.06",
+            );
+        },
+      );
+      return () => mm.revert();
+    },
+    { scope: containerRef, dependencies: [state.targets.length] },
+  );
+
+  useGSAP(
+    () => {
+      const arc = gaugeArcRef.current;
+      const scoreNode = gaugeScoreRef.current;
+      if (!arc || !scoreNode) return;
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          reduce: "(prefers-reduced-motion: reduce)",
+          motion: "(prefers-reduced-motion: no-preference)",
+        },
+        (context) => {
+          const nextOffset = 100 - posture;
+          const fromScore = displayedScoreRef.current;
+          if (context.conditions?.reduce) {
+            gsap.set(arc, { strokeDashoffset: nextOffset });
+            scoreNode.textContent = String(posture);
+            displayedScoreRef.current = posture;
+            return;
+          }
+          scoreNode.textContent = String(Math.round(fromScore));
+          const counter = { value: fromScore };
+          const timeline = gsap.timeline({
+            defaults: { duration: 0.45, ease: "power3.out" },
+          });
+          timeline
+            .fromTo(
+              arc,
+              { strokeDashoffset: 100 - fromScore },
+              { strokeDashoffset: nextOffset, duration: 0.55, overwrite: "auto" },
+            )
+            .to(
+              counter,
+              {
+                value: posture,
+                duration: 0.55,
+                onUpdate: () => {
+                  scoreNode.textContent = String(Math.round(counter.value));
+                  displayedScoreRef.current = counter.value;
+                },
+                onComplete: () => {
+                  displayedScoreRef.current = posture;
+                },
+              },
+              "<",
+            );
+        },
+      );
+      return () => mm.revert();
+    },
+    { scope: containerRef, dependencies: [posture, selectedTarget, activeScan?.status] },
+  );
+
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        const rows = gsap.utils.toArray<HTMLElement>(".findings tbody tr");
+        if (rows.length === 0) return;
+        gsap.fromTo(
+          rows,
+          { y: 10, opacity: 0 },
+          {
+            y: 0,
+            opacity: 1,
+            duration: 0.32,
+            stagger: 0.025,
+            ease: "power3.out",
+            overwrite: "auto",
+          },
+        );
+      });
+      return () => mm.revert();
+    },
+    {
+      scope: containerRef,
+      dependencies: [findings.map((finding) => finding.id).join("|"), activeScanId],
+    },
+  );
+
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        const steps = gsap.utils.toArray<HTMLElement>(
+          '.step[data-state="done"], .step[data-state="active"]',
+        );
+        if (steps.length === 0) return;
+        gsap.fromTo(
+          steps,
+          { y: 4, opacity: 0.45 },
+          {
+            y: 0,
+            opacity: 1,
+            duration: 0.28,
+            stagger: 0.04,
+            ease: "power3.out",
+            overwrite: "auto",
+          },
+        );
+      });
+      return () => mm.revert();
+    },
+    { scope: containerRef, dependencies: [activeScan?.stage, busy] },
+  );
+
+  useGSAP(
+    () => {
+      const count = activeScan?.events.length ?? 0;
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        if (count <= lastLogCountRef.current) {
+          lastLogCountRef.current = count;
+          return;
+        }
+        const lines = gsap.utils.toArray<HTMLElement>(".terminal > div");
+        const fresh = lines.slice(lastLogCountRef.current);
+        lastLogCountRef.current = count;
+        if (fresh.length === 0) return;
+        gsap.from(fresh, {
+          y: 6,
+          opacity: 0,
+          duration: 0.22,
+          stagger: 0.03,
+          ease: "power3.out",
+          overwrite: "auto",
+        });
+      });
+      if (prefersReducedMotion()) lastLogCountRef.current = count;
+      return () => mm.revert();
+    },
+    { scope: containerRef, dependencies: [activeScan?.events.length, logOpen] },
+  );
+
+  useGSAP(
+    () => {
+      const sweep = sweepRef.current;
+      if (!sweep) return;
+      const mm = gsap.matchMedia();
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        if (!busy) {
+          gsap.set(sweep, { rotation: 0, opacity: 1 });
+          return;
+        }
+        gsap.to(sweep, {
+          rotation: 360,
+          duration: 1.35,
+          ease: "none",
+          repeat: -1,
+          svgOrigin: "16 16",
+        });
+        gsap.to(sweep, {
+          opacity: 0.45,
+          duration: 0.42,
+          yoyo: true,
+          repeat: -1,
+          ease: "power1.inOut",
+        });
+      });
+      return () => mm.revert();
+    },
+    { scope: containerRef, dependencies: [busy] },
+  );
+
+  useGSAP(
+    () => {
+      if (!openFinding) return;
+      const overlay = findingOverlayRef.current;
+      const drawer = findingDrawerRef.current;
+      if (!overlay || !drawer) return;
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          reduce: "(prefers-reduced-motion: reduce)",
+          motion: "(prefers-reduced-motion: no-preference)",
+        },
+        (context) => {
+          if (context.conditions?.reduce) {
+            gsap.set([overlay, drawer], { opacity: 1, x: 0 });
+            return;
+          }
+          gsap
+            .timeline({ defaults: { duration: 0.45, ease: "power3.out" } })
+            .fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.2 })
+            .fromTo(drawer, { x: 32, opacity: 0 }, { x: 0, opacity: 1 }, "<0.04");
+        },
+      );
+      return () => mm.revert();
+    },
+    { scope: containerRef, dependencies: [openFinding?.id] },
+  );
+
+  useGSAP(
+    () => {
+      if (!stackOpen) return;
+      const overlay = stackOverlayRef.current;
+      const drawer = stackDrawerRef.current;
+      if (!overlay || !drawer) return;
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          reduce: "(prefers-reduced-motion: reduce)",
+          motion: "(prefers-reduced-motion: no-preference)",
+        },
+        (context) => {
+          if (context.conditions?.reduce) {
+            gsap.set([overlay, drawer], { opacity: 1, x: 0 });
+            return;
+          }
+          gsap
+            .timeline({ defaults: { duration: 0.45, ease: "power3.out" } })
+            .fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.2 })
+            .fromTo(drawer, { x: 32, opacity: 0 }, { x: 0, opacity: 1 }, "<0.04");
+        },
+      );
+      return () => mm.revert();
+    },
+    { scope: containerRef, dependencies: [stackOpen] },
+  );
+
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      setOpenFinding(null);
-      setStackOpen(false);
+      if (openFinding) closeFinding();
+      if (stackOpen) closeStack();
       setAddOpen(false);
       setRailOpen(false);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    // closeFinding/closeStack are recreated each render and only read current refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openFinding, stackOpen]);
 
   async function copyMarkdown() {
     const response = await fetch(
@@ -221,7 +546,7 @@ export function Workbench({
   }
 
   return (
-    <div className="shell">
+    <div className="shell" ref={containerRef}>
       <header className="topbar">
         <button
           type="button"
@@ -231,7 +556,7 @@ export function Workbench({
           Scope
         </button>
         <div className="brand">
-          <ScopeMark live={busy} />
+          <ScopeMark ref={sweepRef} live={busy} />
           <div className="wordmark">
             ScopePulse
             <span>Field console</span>
@@ -244,7 +569,11 @@ export function Workbench({
               type="button"
               className="stack-dot"
               data-state={partnerDotState(partner.state)}
-              onClick={() => setStackOpen(true)}
+              aria-label={`${partner.name} ${partner.state}`}
+              onClick={(event) => {
+                pulseButton(event.currentTarget);
+                setStackOpen(true);
+              }}
             >
               <i />
               <span className="label">{partner.name}</span>
@@ -252,10 +581,24 @@ export function Workbench({
           ))}
         </div>
         <div className="top-actions">
-          <button type="button" className="btn" onClick={() => void copyMarkdown()}>
+          <button
+            type="button"
+            className="btn"
+            onClick={(event) => {
+              pulseButton(event.currentTarget);
+              void copyMarkdown();
+            }}
+          >
             Markdown
           </button>
-          <button type="button" className="btn" onClick={() => void exportJson()}>
+          <button
+            type="button"
+            className="btn"
+            onClick={(event) => {
+              pulseButton(event.currentTarget);
+              void exportJson();
+            }}
+          >
             Export JSON
           </button>
         </div>
@@ -282,7 +625,8 @@ export function Workbench({
                 type="button"
                 className="target-item"
                 aria-current={selectedTarget === target.id}
-                onClick={() => {
+                onClick={(event) => {
+                  pulseButton(event.currentTarget);
                   setSelectedTarget(target.id);
                   setActiveScanId("");
                   setRailOpen(false);
@@ -332,15 +676,16 @@ export function Workbench({
                   type="button"
                   className="btn-accent"
                   disabled={busy || !selectedTarget || !launchAuthorized}
-                  onClick={() =>
+                  onClick={(event) => {
+                    pulseButton(event.currentTarget);
                     void onLaunch({
                       targetId: selectedTarget,
                       modules,
                       authorized: launchAuthorized,
                     }).then((scanId) => {
                       if (scanId) setActiveScanId(scanId);
-                    })
-                  }
+                    });
+                  }}
                 >
                   {busy ? "Recon running…" : "Run Recon"}
                 </button>
@@ -362,23 +707,24 @@ export function Workbench({
                   strokeWidth="10"
                 />
                 <path
+                  ref={gaugeArcRef}
                   d="M24 84 A60 60 0 0 1 144 84"
                   fill="none"
                   stroke="#c8f542"
                   strokeWidth="10"
                   pathLength={100}
-                  strokeDasharray={`${posture} 100`}
+                  strokeDasharray="100 100"
+                  strokeDashoffset={100 - posture}
                 />
                 <text
+                  ref={gaugeScoreRef}
                   x="84"
                   y="72"
                   textAnchor="middle"
                   fill="#f3f1eb"
                   fontSize="24"
                   fontFamily="var(--font-jetbrains-mono), monospace"
-                >
-                  {posture}
-                </text>
+                />
               </svg>
               <div className="gauge-label">Posture load</div>
               <div className="sev-bar" aria-hidden="true">
@@ -476,7 +822,9 @@ export function Workbench({
                 label="Filter by severity"
                 value={severity}
                 options={["All", ...SEVERITIES]}
-                onChange={setSeverity}
+                onChange={(next) => {
+                  setSeverity(next);
+                }}
               />
               <Segmented
                 label="Filter by status"
@@ -597,18 +945,24 @@ export function Workbench({
       ) : null}
 
       {stackOpen ? (
-        <div className="overlay">
+        <div className="overlay" ref={stackOverlayRef}>
           <button
             type="button"
             className="h-full flex-1"
             aria-label="Close stack telemetry"
-            onClick={() => setStackOpen(false)}
+            onClick={() => closeStack()}
             style={{ flex: 1, border: 0, background: "transparent" }}
           />
-          <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="stack-title">
+          <aside
+            className="drawer"
+            ref={stackDrawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="stack-title"
+          >
             <div className="stage-kicker">
               <span id="stack-title">Stack telemetry</span>
-              <button type="button" className="btn" onClick={() => setStackOpen(false)}>
+              <button type="button" className="btn" onClick={() => closeStack()}>
                 Close
               </button>
             </div>
@@ -634,17 +988,23 @@ export function Workbench({
       ) : null}
 
       {openFinding ? (
-        <div className="overlay">
+        <div className="overlay" ref={findingOverlayRef}>
           <button
             type="button"
             aria-label="Close finding"
-            onClick={() => setOpenFinding(null)}
+            onClick={() => closeFinding()}
             style={{ flex: 1, border: 0, background: "transparent" }}
           />
-          <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="finding-title">
+          <aside
+            className="drawer"
+            ref={findingDrawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="finding-title"
+          >
             <div className="stage-kicker">
               <span className={`sev sev-${openFinding.severity}`}>{openFinding.severity}</span>
-              <button type="button" className="btn" onClick={() => setOpenFinding(null)}>
+              <button type="button" className="btn" onClick={() => closeFinding()}>
                 Close
               </button>
             </div>
