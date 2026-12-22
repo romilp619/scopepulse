@@ -3,8 +3,8 @@
 - **Project:** ScopePulse
 - **Event:** Build Break
 - **What it does:** Real-time authorized AppSec workbench for passive web checks, sandbox and browser recon, and collaborative findings triage.
-- **Live app:** not deployed
-- **Repo:** private
+- **Live app:** https://scopepulse.apps.grok.bot
+- **Repo:** https://github.com/romilp619/scopepulse
 - **Frontend:** Other
 - **Convex deployment:** not deployed
 - **Components:** none
@@ -13,7 +13,7 @@
 - **Auth:** none
 - **AI models:** none
 - **Started:** 2026-12-22T12:09:34Z
-- **Last updated:** 2026-12-22T13:08:00Z
+- **Last updated:** 2026-12-22T14:25:00Z
 
 ## Partner evidence
 
@@ -43,4 +43,4 @@ Pinned passive HTTP and TLS checks to the addresses resolved during target valid
 Redesigned the workbench as a field console with a scope rail, posture gauge, custom scan controls, and a full-width findings table (`components/Workbench.tsx`, `app/globals.css`, `app/layout.tsx`).
 
 ### 2026-12-22 - 180e163
-Added GSAP console motion for the boot sequence, posture gauge, live scan radar, findings stagger, and evidence drawers (`components/Workbench.tsx`, `components/ScopeMark.tsx`).
+Added GSAP console motion with `@gsap/react` for the boot sequence, posture gauge, live scan radar, findings stagger, and evidence drawers (`components/Workbench.tsx`, `components/ScopeMark.tsx`).
