@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #07090d;
+  --bg-elev: #0e131b;
+  --bg-panel: #121925;
+  --line: #243044;
+  --text: #e7eef8;
+  --muted: #8ea0b8;
+  --accent: #3ee0c5;
+  --accent-2: #7aa2ff;
+  --critical: #ff5d73;
+  --high: #ff8a4c;
+  --medium: #f5c451;
+  --low: #6cb6ff;
+  --info: #9aa8bc;
+}
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--text);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  background-image:
+    radial-gradient(1200px 500px at 10% -10%, rgba(62, 224, 197, 0.08), transparent 50%),
+    radial-gradient(900px 400px at 100% 0%, rgba(122, 162, 255, 0.08), transparent 46%);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+input:disabled {
+  opacity: 1;
+  accent-color: #3ee0c5;
+}
+
+.mono {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.panel {
+  background: linear-gradient(180deg, rgba(18, 25, 37, 0.96), rgba(12, 17, 26, 0.96));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.sev-Critical { color: var(--critical); }
+.sev-High { color: var(--high); }
+.sev-Medium { color: var(--medium); }
+.sev-Low { color: var(--low); }
+.sev-Info { color: var(--info); }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  padding: 2px 8px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
