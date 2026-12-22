@@ -13,7 +13,7 @@
 - **Auth:** none
 - **AI models:** none
 - **Started:** 2026-12-22T12:09:34Z
-- **Last updated:** 2026-12-22T12:35:00Z
+- **Last updated:** 2026-12-22T12:45:00Z
 
 ## Partner evidence
 
@@ -36,5 +36,8 @@ Shipped the workbench UI: authorized scan launcher, pipeline stepper, filterable
 ### 2026-12-22 - 810d075
 Moved Convex access onto the app server, kept the workbench on `/api/state`, and held scan slots until each run finishes (`lib/store.ts`, `components/WorkbenchLoader.tsx`, `app/api/scans/route.ts`, `convex/http.ts`).
 
-### 2026-12-22 - working tree
+### 2026-12-22 - 5c6dd28
 Pinned passive HTTP and TLS checks to the addresses resolved during target validation, and lowered scan quotas (`lib/ssrf.ts`, `lib/passive.ts`, `app/api/scans/route.ts`).
+
+### 2026-12-22
+Redesigned the workbench as a field console with a scope rail, posture gauge, custom scan controls, and a full-width findings table (`components/Workbench.tsx`, `app/globals.css`, `app/layout.tsx`).

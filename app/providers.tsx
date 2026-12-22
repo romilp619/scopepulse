@@ -5,7 +5,7 @@ import { ReactNode, useEffect } from "react";
 
 function ErrorFallback() {
   return (
-    <div className="panel" style={{ margin: 24, padding: 24 }}>
+    <div className="panel" style={{ margin: 24, padding: 24, background: "#101216", border: "1px solid #22262e" }}>
       <h1>Something went wrong</h1>
       <p>ScopePulse captured the error. Reload the workbench to continue.</p>
     </div>

@@ -76,6 +76,7 @@ export function WorkbenchLoader() {
           await refresh();
         } catch (err) {
           setError(err instanceof Error ? err.message : "Could not add target.");
+          throw err;
         } finally {
           setBusy(false);
         }

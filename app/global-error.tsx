@@ -16,8 +16,8 @@ export default function GlobalError({
     <html lang="en">
       <body
         style={{
-          background: "#07090d",
-          color: "#e8eef7",
+          background: "#090a0c",
+          color: "#f3f1eb",
           fontFamily: "ui-sans-serif, system-ui",
           padding: 32,
         }}

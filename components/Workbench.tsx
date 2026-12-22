@@ -1,12 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   Category,
   Finding,
   PartnerStatus,
-  RunMode,
-  Scan,
   ScanModule,
   Severity,
   Target,
@@ -14,6 +12,7 @@ import type {
   WorkbenchState,
 } from "@/lib/types";
 import { CATEGORIES, SCAN_STAGES, SEVERITIES, TRIAGE_STATUSES } from "@/lib/types";
+import { ScopeMark } from "./ScopeMark";
 
 type Props = {
   state: WorkbenchState;
@@ -28,19 +27,85 @@ type Props = {
   onTriage: (findingId: string, status: TriageStatus) => Promise<void>;
 };
 
-function modeLabel(mode: RunMode, convexLive: boolean) {
-  if (mode === "live" && convexLive) return "Live partner mode";
-  if (mode === "live") return "Live Daytona + Anchor";
-  if (mode === "mixed") return "Mixed live / simulated";
-  return "Sample + live passive mode";
+const MODULES: Array<[ScanModule, string]> = [
+  ["passive", "Passive"],
+  ["anchor", "Anchor"],
+  ["daytona", "Daytona"],
+];
+
+const SEV_WEIGHT: Record<Severity, number> = {
+  Critical: 28,
+  High: 16,
+  Medium: 8,
+  Low: 3,
+  Info: 1,
+};
+
+const SEV_COLOR: Record<Severity, string> = {
+  Critical: "#ff5d73",
+  High: "#ff8a4c",
+  Medium: "#f59e0b",
+  Low: "#6cb6ff",
+  Info: "#9aa1ad",
+};
+
+function Switch({
+  checked,
+  disabled,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  label: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      className="switch"
+      onClick={() => onChange(!checked)}
+    >
+      <span className="switch-ui" aria-hidden="true" />
+      {label}
+    </button>
+  );
 }
 
-function partnerTone(state: PartnerStatus["state"]) {
-  if (state === "live") return "#3ee0c5";
-  if (state === "ready") return "#7aa2ff";
-  if (state === "simulated") return "#f5c451";
-  if (state === "error") return "#ff5d73";
-  return "#8ea0b8";
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly T[];
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div className="seg" role="radiogroup" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option}
+          type="button"
+          role="radio"
+          aria-checked={value === option}
+          onClick={() => onChange(option)}
+        >
+          {option}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function partnerDotState(state: PartnerStatus["state"]) {
+  return state;
 }
 
 export function Workbench({
@@ -53,7 +118,8 @@ export function Workbench({
 }: Props) {
   const [url, setUrl] = useState("https://example.com");
   const [label, setLabel] = useState("Authorized target");
-  const [authorized, setAuthorized] = useState(false);
+  const [addAuthorized, setAddAuthorized] = useState(false);
+  const [launchAuthorized, setLaunchAuthorized] = useState(false);
   const [selectedTargetState, setSelectedTarget] = useState("");
   const selectedTarget = selectedTargetState || state.targets[0]?.id || "";
   const [modules, setModules] = useState<ScanModule[]>([
@@ -66,10 +132,19 @@ export function Workbench({
   const [category, setCategory] = useState<Category | "All">("All");
   const [status, setStatus] = useState<TriageStatus | "All">("All");
   const [activeScanIdState, setActiveScanId] = useState("");
-  const activeScanId = activeScanIdState || state.scans[0]?.id || "";
   const [openFinding, setOpenFinding] = useState<Finding | null>(null);
   const [copied, setCopied] = useState("");
+  const [stackOpen, setStackOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(true);
 
+  const selected = state.targets.find((target) => target.id === selectedTarget);
+  const targetScans = state.scans.filter((scan) => scan.targetId === selectedTarget);
+  const activeScanId =
+    activeScanIdState && targetScans.some((scan) => scan.id === activeScanIdState)
+      ? activeScanIdState
+      : (targetScans[0]?.id ?? state.scans[0]?.id ?? "");
   const activeScan =
     state.scans.find((scan) => scan.id === activeScanId) ?? state.scans[0];
 
@@ -87,6 +162,34 @@ export function Workbench({
       })
       .sort((a, b) => rank[a.severity] - rank[b.severity] || a.title.localeCompare(b.title));
   }, [state.findings, query, severity, category, status, activeScanId]);
+
+  const scanFindings = state.findings.filter((finding) =>
+    activeScanId ? finding.scanId === activeScanId : true,
+  );
+  const posture = Math.min(
+    100,
+    scanFindings.reduce((sum, finding) => sum + SEV_WEIGHT[finding.severity], 0),
+  );
+  const severityCounts = SEVERITIES.map((item) => ({
+    severity: item,
+    count: scanFindings.filter((finding) => finding.severity === item).length,
+  }));
+  const severityTotal = Math.max(
+    1,
+    severityCounts.reduce((sum, item) => sum + item.count, 0),
+  );
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setOpenFinding(null);
+      setStackOpen(false);
+      setAddOpen(false);
+      setRailOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   async function copyMarkdown() {
     const response = await fetch(
@@ -113,404 +216,470 @@ export function Workbench({
     setTimeout(() => setCopied(""), 2000);
   }
 
+  function findingCount(target: Target) {
+    return state.findings.filter((finding) => finding.targetId === target.id).length;
+  }
+
   return (
-    <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-4 px-4 py-4 md:px-6">
-      <header className="panel flex flex-col gap-4 p-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-[#3ee0c5] text-center text-lg font-black leading-9 text-[#06221c]">
-              S
-            </div>
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight">ScopePulse</h1>
-              <p className="text-sm text-[#8ea0b8]">
-                Authorized AppSec recon and sandbox workbench
-              </p>
-            </div>
+    <div className="shell">
+      <header className="topbar">
+        <button
+          type="button"
+          className="btn mobile-only"
+          onClick={() => setRailOpen(true)}
+        >
+          Scope
+        </button>
+        <div className="brand">
+          <ScopeMark live={busy} />
+          <div className="wordmark">
+            ScopePulse
+            <span>Field console</span>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="badge" style={{ borderColor: "#3ee0c5", color: "#3ee0c5" }}>
-            {modeLabel(state.mode, state.convexLive)}
-          </span>
-          {state.mode !== "live" || !state.convexLive ? (
-            <span className="badge">Demo / fallback labeled in telemetry</span>
-          ) : null}
+        <div className="stack-dots" aria-label="Partner stack status">
+          {state.partners.map((partner) => (
+            <button
+              key={partner.id}
+              type="button"
+              className="stack-dot"
+              data-state={partnerDotState(partner.state)}
+              onClick={() => setStackOpen(true)}
+            >
+              <i />
+              <span className="label">{partner.name}</span>
+            </button>
+          ))}
+        </div>
+        <div className="top-actions">
+          <button type="button" className="btn" onClick={() => void copyMarkdown()}>
+            Markdown
+          </button>
+          <button type="button" className="btn" onClick={() => void exportJson()}>
+            Export JSON
+          </button>
         </div>
       </header>
 
-      {state.mode !== "live" ? (
-        <div className="panel px-4 py-3 text-sm text-[#f5c451]">
-          Running without full partner keys. Live passive HTTP checks still run
-          against authorized public URLs. Anchor Browser and Daytona steps emit
-          clearly labeled simulated telemetry until their API keys are set.
-        </div>
-      ) : null}
-
-      <section className="grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)_280px]">
-        <aside className="panel flex flex-col gap-4 p-4">
-          <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-[#8ea0b8]">
-            Authorized targets
-          </h2>
-          <div className="flex flex-col gap-2">
+      <div className="workbench">
+        <button
+          type="button"
+          className={`rail-backdrop${railOpen ? " open" : ""}`}
+          aria-label="Close scope rail"
+          onClick={() => setRailOpen(false)}
+        />
+        <aside className={`rail${railOpen ? " open" : ""}`}>
+          <div className="rail-head">
+            <span>Scope rail</span>
+            <button type="button" className="btn" onClick={() => setAddOpen(true)}>
+              + Add target
+            </button>
+          </div>
+          <div className="target-list">
             {state.targets.map((target) => (
               <button
                 key={target.id}
                 type="button"
-                onClick={() => setSelectedTarget(target.id)}
-                className={`rounded-xl border px-3 py-2 text-left ${
-                  selectedTarget === target.id
-                    ? "border-[#3ee0c5] bg-[#10241f]"
-                    : "border-[#243044] bg-[#0e131b]"
-                }`}
+                className="target-item"
+                aria-current={selectedTarget === target.id}
+                onClick={() => {
+                  setSelectedTarget(target.id);
+                  setActiveScanId("");
+                  setRailOpen(false);
+                }}
               >
-                <div className="text-sm font-medium">{target.label}</div>
-                <div className="mono truncate text-xs text-[#8ea0b8]">{target.url}</div>
-                {target.sample ? (
-                  <div className="mt-1 text-[10px] uppercase tracking-wider text-[#f5c451]">
-                    Sample target
-                  </div>
-                ) : null}
+                <strong>{target.label}</strong>
+                <span className="mono">{target.url}</span>
+                <span className="target-meta">
+                  <span>{target.sample ? "Sample" : "Authorized"}</span>
+                  <span className="mono">{findingCount(target)} findings</span>
+                </span>
               </button>
             ))}
           </div>
-          <form
-            className="flex flex-col gap-2 border-t border-[#243044] pt-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void onAddTarget({ url, label, authorized });
-            }}
-          >
-            <label className="text-xs text-[#8ea0b8]">Target URL</label>
-            <input
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              className="mono rounded-lg border border-[#243044] bg-[#0b1017] px-3 py-2 text-sm"
-              placeholder="https://app.example"
-            />
-            <label className="text-xs text-[#8ea0b8]">Label</label>
-            <input
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-              className="rounded-lg border border-[#243044] bg-[#0b1017] px-3 py-2 text-sm"
-            />
-            <label className="flex items-start gap-2 text-xs text-[#c5d2e4]">
-              <input
-                type="checkbox"
-                checked={authorized}
-                onChange={(event) => setAuthorized(event.target.checked)}
-                className="mt-0.5"
-              />
-              I confirm this target is in authorized scope for defensive testing.
-            </label>
-            <button
-              type="submit"
-              disabled={busy}
-              className="rounded-lg bg-[#3ee0c5] px-3 py-2 text-sm font-semibold text-[#06221c] disabled:opacity-50"
-            >
-              Add target
-            </button>
-          </form>
         </aside>
 
-        <main className="flex flex-col gap-4">
-          <section className="panel p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-[#8ea0b8]">
-                Scan launcher
-              </h2>
-              <div className="flex gap-2">
+        <main className="stage">
+          <section className="hero">
+            <div>
+              <div className="stage-kicker">Active target posture</div>
+              <h1>{selected?.label ?? "No target selected"}</h1>
+              <div className="url mono">{selected?.url ?? "Add an authorized target to begin."}</div>
+              <div className="hero-controls">
+                <div className="module-row">
+                  {MODULES.map(([id, name]) => (
+                    <Switch
+                      key={id}
+                      label={name}
+                      checked={modules.includes(id) || id === "passive"}
+                      disabled={id === "passive" || busy}
+                      onChange={(next) => {
+                        setModules((current) =>
+                          next
+                            ? [...current, id]
+                            : current.filter((item) => item !== id),
+                        );
+                      }}
+                    />
+                  ))}
+                </div>
+                <Switch
+                  label="Authorized scope"
+                  checked={launchAuthorized}
+                  onChange={setLaunchAuthorized}
+                />
                 <button
                   type="button"
-                  onClick={() => void copyMarkdown()}
-                  className="rounded-lg border border-[#243044] px-3 py-1.5 text-xs"
+                  className="btn-accent"
+                  disabled={busy || !selectedTarget || !launchAuthorized}
+                  onClick={() =>
+                    void onLaunch({
+                      targetId: selectedTarget,
+                      modules,
+                      authorized: launchAuthorized,
+                    }).then((scanId) => {
+                      if (scanId) setActiveScanId(scanId);
+                    })
+                  }
                 >
-                  Copy Markdown Report
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void exportJson()}
-                  className="rounded-lg border border-[#243044] px-3 py-1.5 text-xs"
-                >
-                  Export JSON
+                  {busy ? "Recon running…" : "Run Recon"}
                 </button>
               </div>
+              {!launchAuthorized ? (
+                <p className="notice" style={{ marginTop: 10 }}>
+                  Arm authorized scope before running recon.
+                </p>
+              ) : null}
+              {error ? <p className="error">{error}</p> : null}
+              {copied ? <p className="ok">{copied}</p> : null}
             </div>
-            <div className="mb-3 flex flex-wrap gap-3 text-sm">
-              {(
-                [
-                  ["passive", "Passive Security Headers & TLS"],
-                  ["anchor", "Anchor Browser Client-Side Recon"],
-                  ["daytona", "Daytona Isolated Sandbox Audit"],
-                ] as Array<[ScanModule, string]>
-              ).map(([id, name]) => (
-                <label key={id} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={modules.includes(id) || id === "passive"}
-                    disabled={id === "passive"}
-                    onChange={(event) => {
-                      setModules((current) =>
-                        event.target.checked
-                          ? [...current, id]
-                          : current.filter((item) => item !== id),
-                      );
-                    }}
-                  />
-                  {name}
-                  {id === "passive" ? (
-                    <span className="text-[10px] uppercase tracking-wider text-[#3ee0c5]">
-                      always on
-                    </span>
-                  ) : null}
-                </label>
-              ))}
+            <div className="gauge-wrap">
+              <svg width="168" height="104" viewBox="0 0 168 104" aria-label={`Posture score ${posture}`}>
+                <path
+                  d="M24 84 A60 60 0 0 1 144 84"
+                  fill="none"
+                  stroke="#2c313a"
+                  strokeWidth="10"
+                />
+                <path
+                  d="M24 84 A60 60 0 0 1 144 84"
+                  fill="none"
+                  stroke="#c8f542"
+                  strokeWidth="10"
+                  pathLength={100}
+                  strokeDasharray={`${posture} 100`}
+                />
+                <text
+                  x="84"
+                  y="72"
+                  textAnchor="middle"
+                  fill="#f3f1eb"
+                  fontSize="24"
+                  fontFamily="var(--font-jetbrains-mono), monospace"
+                >
+                  {posture}
+                </text>
+              </svg>
+              <div className="gauge-label">Posture load</div>
+              <div className="sev-bar" aria-hidden="true">
+                {severityCounts.map((item) =>
+                  item.count > 0 ? (
+                    <span
+                      key={item.severity}
+                      style={{
+                        width: `${(item.count / severityTotal) * 100}%`,
+                        background: SEV_COLOR[item.severity],
+                      }}
+                    />
+                  ) : null,
+                )}
+              </div>
             </div>
-            <label className="mb-3 flex items-start gap-2 text-xs text-[#c5d2e4]">
-              <input
-                type="checkbox"
-                checked={authorized}
-                onChange={(event) => setAuthorized(event.target.checked)}
-                className="mt-0.5"
-              />
-              I confirm the selected target is in authorized scope for defensive testing.
-            </label>
-            <button
-              type="button"
-              disabled={busy || !selectedTarget || !authorized}
-              onClick={() =>
-                void onLaunch({
-                  targetId: selectedTarget,
-                  modules,
-                  authorized,
-                }).then((scanId) => {
-                  if (scanId) setActiveScanId(scanId);
-                })
-              }
-              className="rounded-lg bg-[#7aa2ff] px-4 py-2 text-sm font-semibold text-[#071226] disabled:opacity-50"
-            >
-              {busy ? "Scan running…" : "Launch authorized scan"}
-            </button>
-            {!authorized ? (
-              <p className="mt-2 text-xs text-[#8ea0b8]">
-                Check the authorization box before launching.
-              </p>
-            ) : null}
-            {error ? <p className="mt-2 text-sm text-[#ff5d73]">{error}</p> : null}
-            {copied ? <p className="mt-2 text-sm text-[#3ee0c5]">{copied}</p> : null}
           </section>
 
-          <section className="panel p-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-[#8ea0b8]">
-                Pipeline
-              </h2>
-              <select
-                value={activeScan?.id ?? ""}
-                onChange={(event) => setActiveScanId(event.target.value)}
-                className="rounded-lg border border-[#243044] bg-[#0b1017] px-2 py-1 text-xs"
+          <section className="panel pipeline">
+            <div className="stage-kicker">
+              <span>Live pipeline</span>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setLogOpen((open) => !open)}
               >
-                {state.scans.map((scan) => (
-                  <option key={scan.id} value={scan.id}>
-                    {scan.targetUrl} · {scan.stage}
-                  </option>
-                ))}
-              </select>
+                {logOpen ? "Hide log" : "Show log"}
+              </button>
             </div>
-            <ol className="mb-4 grid gap-2 md:grid-cols-5">
+            <div className="scan-chips" style={{ marginTop: 10 }}>
+              {(targetScans.length > 0 ? targetScans : state.scans).slice(0, 6).map((scan) => (
+                <button
+                  key={scan.id}
+                  type="button"
+                  className="chip"
+                  aria-pressed={activeScan?.id === scan.id}
+                  onClick={() => setActiveScanId(scan.id)}
+                >
+                  <span className="mono">
+                    {scan.targetUrl.replace(/^https?:\/\//, "")} · {scan.stage}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <ol className="stepper">
               {SCAN_STAGES.map((stage) => {
-                const reached =
-                  activeScan &&
-                  SCAN_STAGES.indexOf(activeScan.stage) >= SCAN_STAGES.indexOf(stage);
+                const currentIndex = activeScan
+                  ? SCAN_STAGES.indexOf(activeScan.stage)
+                  : -1;
+                const index = SCAN_STAGES.indexOf(stage);
+                const stateName =
+                  currentIndex === index && busy
+                    ? "active"
+                    : currentIndex >= index
+                      ? "done"
+                      : "idle";
                 return (
-                  <li
-                    key={stage}
-                    className={`rounded-xl border px-3 py-2 text-xs leading-4 ${
-                      reached
-                        ? "border-[#3ee0c5] bg-[#10241f] text-[#d7fff6]"
-                        : "border-[#243044] text-[#8ea0b8]"
-                    }`}
-                  >
+                  <li key={stage} className="step" data-state={stateName}>
+                    {stateName === "active" ? <span className="pulse-dot" /> : null}
                     {stage}
                   </li>
                 );
               })}
             </ol>
-            <div className="max-h-48 overflow-auto rounded-xl border border-[#243044] bg-[#0b1017] p-3">
-              {(activeScan?.events ?? []).map((event, index) => (
-                <div key={`${event.at}-${index}`} className="mono mb-1 text-xs text-[#c5d2e4]">
-                  <span className="text-[#8ea0b8]">
-                    {new Date(event.at).toISOString().slice(11, 19)}
-                  </span>{" "}
-                  [{event.stage}] {event.message}
-                </div>
-              ))}
-            </div>
+            {logOpen ? (
+              <div className="terminal mono" aria-live="polite">
+                {(activeScan?.events ?? []).length === 0 ? (
+                  <div>No pipeline events yet.</div>
+                ) : (
+                  (activeScan?.events ?? []).map((event, index) => (
+                    <div key={`${event.at}-${index}`}>
+                      <time>{new Date(event.at).toISOString().slice(11, 19)}</time>{" "}
+                      [{event.stage}] {event.message}
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : null}
           </section>
 
-          <section className="panel p-4">
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              <h2 className="mr-auto text-sm font-semibold uppercase tracking-[0.14em] text-[#8ea0b8]">
-                Findings triage
-              </h2>
+          <section className="panel triage">
+            <div className="stage-kicker">
+              <span>Findings triage</span>
+              <span className="mono">{findings.length} shown</span>
+            </div>
+            <div className="filters">
               <input
+                className="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search findings"
-                className="rounded-lg border border-[#243044] bg-[#0b1017] px-2 py-1 text-xs"
+                aria-label="Search findings"
               />
-              <select
+              <Segmented
+                label="Filter by severity"
                 value={severity}
-                onChange={(event) => setSeverity(event.target.value as Severity | "All")}
-                className="rounded-lg border border-[#243044] bg-[#0b1017] px-2 py-1 text-xs"
-              >
-                <option>All</option>
-                {SEVERITIES.map((item) => (
-                  <option key={item}>{item}</option>
-                ))}
-              </select>
-              <select
-                value={category}
-                onChange={(event) => setCategory(event.target.value as Category | "All")}
-                className="rounded-lg border border-[#243044] bg-[#0b1017] px-2 py-1 text-xs"
-              >
-                <option>All</option>
-                {CATEGORIES.map((item) => (
-                  <option key={item}>{item}</option>
-                ))}
-              </select>
-              <select
+                options={["All", ...SEVERITIES]}
+                onChange={setSeverity}
+              />
+              <Segmented
+                label="Filter by status"
                 value={status}
-                onChange={(event) =>
-                  setStatus(event.target.value as TriageStatus | "All")
-                }
-                className="rounded-lg border border-[#243044] bg-[#0b1017] px-2 py-1 text-xs"
-              >
-                <option>All</option>
-                {TRIAGE_STATUSES.map((item) => (
-                  <option key={item}>{item}</option>
-                ))}
-              </select>
+                options={["All", ...TRIAGE_STATUSES]}
+                onChange={setStatus}
+              />
+              <Segmented
+                label="Filter by category"
+                value={category}
+                options={["All", ...CATEGORIES]}
+                onChange={setCategory}
+              />
             </div>
-            <div className="flex flex-col gap-2">
+            <div className="table-wrap">
               {findings.length === 0 ? (
-                <p className="text-sm text-[#8ea0b8]">No findings match these filters.</p>
+                <p className="notice">No findings match these filters.</p>
               ) : (
-                findings.map((finding) => (
-                  <button
-                    key={finding.id}
-                    type="button"
-                    onClick={() => setOpenFinding(finding)}
-                    className="rounded-xl border border-[#243044] bg-[#0e131b] px-3 py-3 text-left"
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`text-xs font-semibold sev-${finding.severity}`}>
-                        {finding.severity}
-                      </span>
-                      <span className="text-sm font-medium">{finding.title}</span>
-                      {finding.simulated ? (
-                        <span className="badge text-[#f5c451]">Simulated</span>
-                      ) : (
-                        <span className="badge text-[#3ee0c5]">Live evidence</span>
-                      )}
-                    </div>
-                    <div className="mt-1 text-xs text-[#8ea0b8]">
-                      {finding.category} · {finding.status} · {finding.targetUrl}
-                    </div>
-                  </button>
-                ))
+                <table className="findings">
+                  <thead>
+                    <tr>
+                      <th>Severity</th>
+                      <th>Finding</th>
+                      <th>Status</th>
+                      <th>Category</th>
+                      <th>Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {findings.map((finding) => (
+                      <tr
+                        key={finding.id}
+                        tabIndex={0}
+                        onClick={() => setOpenFinding(finding)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            setOpenFinding(finding);
+                          }
+                        }}
+                      >
+                        <td className={`sev sev-${finding.severity}`}>{finding.severity}</td>
+                        <td>
+                          <div>{finding.title}</div>
+                          <div className="mono notice">{finding.targetUrl}</div>
+                        </td>
+                        <td>{finding.status}</td>
+                        <td>{finding.category}</td>
+                        <td>
+                          <span className="tag">
+                            {finding.simulated ? "Simulated" : "Live"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
             </div>
           </section>
         </main>
+      </div>
 
-        <aside className="panel flex flex-col gap-3 p-4">
-          <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-[#8ea0b8]">
-            Partner telemetry
-          </h2>
-          {state.partners.map((partner) => (
-            <div key={partner.id} className="rounded-xl border border-[#243044] bg-[#0e131b] p-3">
-              <div className="flex items-center justify-between">
-                <div className="font-medium">{partner.name}</div>
-                <span
-                  className="badge"
-                  style={{ color: partnerTone(partner.state), borderColor: partnerTone(partner.state) }}
-                >
-                  {partner.state}
-                </span>
-              </div>
-              <p className="mt-2 text-xs leading-5 text-[#8ea0b8]">{partner.detail}</p>
-            </div>
-          ))}
-          <div className="rounded-xl border border-[#243044] bg-[#0e131b] p-3 text-xs text-[#8ea0b8]">
-            Passive checks fetch headers, cookies, TLS, and security.txt from the
-            backend with private-network blocking. Only test systems you own or
-            are authorized to assess.
-          </div>
-        </aside>
-      </section>
-
-      {openFinding ? (
-        <div className="fixed inset-0 z-20 flex justify-end bg-black/50">
-          <button
-            type="button"
-            className="h-full flex-1"
-            aria-label="Close finding"
-            onClick={() => setOpenFinding(null)}
-          />
-          <aside className="h-full w-full max-w-lg overflow-auto border-l border-[#243044] bg-[#0c1118] p-5">
-            <div className="mb-4 flex items-start justify-between gap-3">
-              <div>
-                <div className={`text-xs font-semibold sev-${openFinding.severity}`}>
-                  {openFinding.severity}
-                </div>
-                <h3 className="text-lg font-semibold">{openFinding.title}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOpenFinding(null)}
-                className="rounded-lg border border-[#243044] px-2 py-1 text-xs"
-              >
+      {addOpen ? (
+        <div className="modal-wrap" role="dialog" aria-modal="true" aria-labelledby="add-target-title">
+          <form
+            className="modal"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void onAddTarget({ url, label, authorized: addAuthorized })
+                .then(() => {
+                  setAddOpen(false);
+                  setAddAuthorized(false);
+                })
+                .catch(() => undefined);
+            }}
+          >
+            <div className="stage-kicker">
+              <span id="add-target-title">Add authorized target</span>
+              <button type="button" className="btn" onClick={() => setAddOpen(false)}>
                 Close
               </button>
             </div>
-            <p className="text-sm text-[#c5d2e4]">{openFinding.summary}</p>
-            <dl className="mt-4 space-y-3 text-sm">
-              <div>
-                <dt className="text-xs uppercase tracking-wider text-[#8ea0b8]">Affected</dt>
-                <dd className="mono mt-1 text-xs">{openFinding.affected}</dd>
-              </div>
-              <div>
-                <dt className="text-xs uppercase tracking-wider text-[#8ea0b8]">Evidence</dt>
-                <dd className="mono mt-1 whitespace-pre-wrap rounded-lg bg-[#0b1017] p-3 text-xs">
-                  {openFinding.evidence}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs uppercase tracking-wider text-[#8ea0b8]">Remediation</dt>
-                <dd className="mono mt-1 whitespace-pre-wrap rounded-lg bg-[#0b1017] p-3 text-xs">
-                  {openFinding.remediation}
-                </dd>
-              </div>
-            </dl>
-            <div className="mt-4 flex flex-wrap gap-2">
+            <label className="field">
+              Target URL
+              <input
+                className="mono"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                placeholder="https://app.example"
+              />
+            </label>
+            <label className="field">
+              Label
+              <input
+                value={label}
+                onChange={(event) => setLabel(event.target.value)}
+              />
+            </label>
+            <div style={{ marginTop: 14 }}>
+              <Switch
+                label="I confirm this target is in authorized scope"
+                checked={addAuthorized}
+                onChange={setAddAuthorized}
+              />
+            </div>
+            <div style={{ marginTop: 14 }}>
+              <button
+                type="submit"
+                className="btn-accent"
+                disabled={busy || !addAuthorized}
+              >
+                Add target
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {stackOpen ? (
+        <div className="overlay">
+          <button
+            type="button"
+            className="h-full flex-1"
+            aria-label="Close stack telemetry"
+            onClick={() => setStackOpen(false)}
+            style={{ flex: 1, border: 0, background: "transparent" }}
+          />
+          <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="stack-title">
+            <div className="stage-kicker">
+              <span id="stack-title">Stack telemetry</span>
+              <button type="button" className="btn" onClick={() => setStackOpen(false)}>
+                Close
+              </button>
+            </div>
+            <div style={{ display: "grid", gap: 10, marginTop: 16 }}>
+              {state.partners.map((partner) => (
+                <div key={partner.id} className="panel" style={{ padding: 12 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <strong>{partner.name}</strong>
+                    <span className="tag">{partner.state}</span>
+                  </div>
+                  <p className="notice" style={{ margin: "8px 0 0" }}>
+                    {partner.detail}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <p className="notice" style={{ marginTop: 16 }}>
+              Passive checks fetch headers, cookies, TLS, and security.txt from the
+              backend. Only test systems you own or are authorized to assess.
+            </p>
+          </aside>
+        </div>
+      ) : null}
+
+      {openFinding ? (
+        <div className="overlay">
+          <button
+            type="button"
+            aria-label="Close finding"
+            onClick={() => setOpenFinding(null)}
+            style={{ flex: 1, border: 0, background: "transparent" }}
+          />
+          <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="finding-title">
+            <div className="stage-kicker">
+              <span className={`sev sev-${openFinding.severity}`}>{openFinding.severity}</span>
+              <button type="button" className="btn" onClick={() => setOpenFinding(null)}>
+                Close
+              </button>
+            </div>
+            <h2 id="finding-title" style={{ margin: "10px 0 8px", fontSize: 22 }}>
+              {openFinding.title}
+            </h2>
+            <p className="notice">{openFinding.summary}</p>
+            <p className="mono notice">{openFinding.affected}</p>
+            <div className="stage-kicker" style={{ marginTop: 16 }}>Evidence</div>
+            <pre className="evidence mono">{openFinding.evidence}</pre>
+            <div className="stage-kicker" style={{ marginTop: 16 }}>Remediation</div>
+            <pre className="evidence mono">{openFinding.remediation}</pre>
+            <div className="seg" style={{ marginTop: 16 }} role="radiogroup" aria-label="Triage status">
               {TRIAGE_STATUSES.map((item) => (
                 <button
                   key={item}
                   type="button"
+                  role="radio"
+                  aria-checked={openFinding.status === item}
                   onClick={() => {
                     void onTriage(openFinding.id, item);
                     setOpenFinding({ ...openFinding, status: item });
                   }}
-                  className={`rounded-lg border px-3 py-1.5 text-xs ${
-                    openFinding.status === item
-                      ? "border-[#3ee0c5] text-[#3ee0c5]"
-                      : "border-[#243044]"
-                  }`}
                 >
                   {item}
                 </button>
               ))}
+            </div>
+            <div className="top-actions" style={{ marginTop: 16 }}>
+              <button type="button" className="btn" onClick={() => void copyMarkdown()}>
+                Copy Markdown
+              </button>
+              <button type="button" className="btn" onClick={() => void exportJson()}>
+                Export JSON
+              </button>
             </div>
           </aside>
         </div>
@@ -530,4 +699,4 @@ export function emptyState(): WorkbenchState {
   };
 }
 
-export type { Target, Scan };
+export type { Target };
