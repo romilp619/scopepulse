@@ -10,6 +10,12 @@ export async function PATCH(
   if (!body.status || !TRIAGE_STATUSES.includes(body.status)) {
     return Response.json({ error: "Invalid triage status." }, { status: 400 });
   }
-  await updateFindingStatus(id, body.status);
-  return Response.json({ ok: true });
+  try {
+    await updateFindingStatus(id, body.status);
+    return Response.json({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not update finding.";
+    console.error(`ScopePulse finding update fallback: ${message}`);
+    return Response.json({ error: "Could not update finding." }, { status: 500 });
+  }
 }

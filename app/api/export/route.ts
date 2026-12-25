@@ -37,11 +37,19 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const format = url.searchParams.get("format") ?? "json";
   const scanId = url.searchParams.get("scanId") ?? undefined;
-  const [targets, scans, findings] = await Promise.all([
-    listTargets(),
-    listScans(),
-    listFindings(scanId),
-  ]);
+  let targets: Awaited<ReturnType<typeof listTargets>> = [];
+  let scans: Awaited<ReturnType<typeof listScans>> = [];
+  let findings: Awaited<ReturnType<typeof listFindings>> = [];
+  try {
+    [targets, scans, findings] = await Promise.all([
+      listTargets(),
+      listScans(),
+      listFindings(scanId),
+    ]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown error";
+    console.error(`ScopePulse export fallback: ${message}`);
+  }
   if (format === "markdown") {
     return new Response(toMarkdown(findings), {
       headers: {

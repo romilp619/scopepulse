@@ -5,8 +5,14 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
-  const scan = await getScan(id);
-  if (!scan) return Response.json({ error: "Scan not found." }, { status: 404 });
-  const findings = await listFindings(id);
-  return Response.json({ scan, findings });
+  try {
+    const scan = await getScan(id);
+    if (!scan) return Response.json({ error: "Scan not found." }, { status: 404 });
+    const findings = await listFindings(id);
+    return Response.json({ scan, findings });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown error";
+    console.error(`ScopePulse scan lookup fallback: ${message}`);
+    return Response.json({ error: "Scan not found." }, { status: 404 });
+  }
 }

@@ -3,6 +3,17 @@ import { internal } from "@/convex/_generated/api";
 import { sql } from "./db";
 import { convexAdminKey, convexUrl } from "./env";
 import { newId } from "./ids";
+import {
+  memoryAddTarget,
+  memoryAppendScanEvent,
+  memoryCreateScan,
+  memoryGetScan,
+  memoryInsertFindings,
+  memoryListFindings,
+  memoryListScans,
+  memoryListTargets,
+  memoryUpdateFindingStatus,
+} from "./memory-store";
 import { SAMPLE_FINDINGS, SAMPLE_SCANS, SAMPLE_TARGETS } from "./seed-data";
 import type {
   Finding,
@@ -160,7 +171,18 @@ type AdminConvexClient = {
   mutation: (ref: unknown, args: unknown) => Promise<unknown>;
 };
 
+const backend = globalThis as unknown as {
+  convexUnavailable?: boolean;
+  sqlUnavailable?: boolean;
+};
+
+function logFallback(kind: string, error: unknown) {
+  const message = error instanceof Error ? error.message : "unknown error";
+  console.error(`ScopePulse ${kind} unavailable, using fallback store: ${message}`);
+}
+
 function convexClient(): AdminConvexClient | null {
+  if (backend.convexUnavailable) return null;
   const url = convexUrl();
   const adminKey = convexAdminKey();
   if (!url || !adminKey) return null;
@@ -171,6 +193,31 @@ function convexClient(): AdminConvexClient | null {
   };
   client.setAdminAuth(adminKey);
   return client;
+}
+
+async function withStore<T>(
+  convexFn: (client: AdminConvexClient) => Promise<T>,
+  sqlFn: () => Promise<T>,
+  memoryFn: () => T,
+): Promise<T> {
+  const client = convexClient();
+  if (client) {
+    try {
+      return await convexFn(client);
+    } catch (error) {
+      backend.convexUnavailable = true;
+      logFallback("Convex", error);
+    }
+  }
+  if (!backend.sqlUnavailable) {
+    try {
+      return await sqlFn();
+    } catch (error) {
+      backend.sqlUnavailable = true;
+      logFallback("SQL", error);
+    }
+  }
+  return memoryFn();
 }
 
 async function ensureSqlSeed(): Promise<void> {
@@ -237,104 +284,137 @@ async function ensureSqlSeed(): Promise<void> {
   }
 }
 
+function mapConvexTarget(row: ConvexTarget): Target {
+  return {
+    id: row._id,
+    url: row.url,
+    label: row.label,
+    authorized: row.authorized,
+    sample: row.sample,
+    createdAt: row.createdAt,
+  };
+}
+
+function mapConvexScan(row: ConvexScan): Scan {
+  return {
+    id: row._id,
+    targetId: row.targetId,
+    targetUrl: row.targetUrl,
+    status: row.status,
+    stage: row.stage,
+    modules: row.modules,
+    mode: row.mode,
+    events: row.events,
+    startedAt: row.startedAt,
+    completedAt: row.completedAt,
+    error: row.error,
+  };
+}
+
+function mapConvexFinding(row: ConvexFinding): Finding {
+  return {
+    id: row._id,
+    scanId: row.scanId,
+    targetId: row.targetId,
+    targetUrl: row.targetUrl,
+    severity: row.severity,
+    category: row.category,
+    title: row.title,
+    summary: row.summary,
+    evidence: row.evidence,
+    affected: row.affected,
+    remediation: row.remediation,
+    status: row.status,
+    source: row.source,
+    simulated: row.simulated,
+    createdAt: row.createdAt,
+  };
+}
+
 export async function listTargets(): Promise<Target[]> {
-  const client = convexClient();
-  if (client) {
-    await client.mutation(internal.seed.ensureSampleData, {});
-    const rows = (await client.query(internal.targets.list, {})) as ConvexTarget[];
-    return rows.map((row) => ({
-      id: row._id,
-      url: row.url,
-      label: row.label,
-      authorized: row.authorized,
-      sample: row.sample,
-      createdAt: row.createdAt,
-    }));
-  }
-  await ensureSqlSeed();
-  const rows = await sql<TargetRow>(
-    "select * from targets order by created_at desc",
+  return withStore(
+    async (client) => {
+      await client.mutation(internal.seed.ensureSampleData, {});
+      const rows = (await client.query(internal.targets.list, {})) as ConvexTarget[];
+      return rows.map(mapConvexTarget);
+    },
+    async () => {
+      await ensureSqlSeed();
+      const rows = await sql<TargetRow>(
+        "select * from targets order by created_at desc",
+      );
+      return rows.map(mapTarget);
+    },
+    memoryListTargets,
   );
-  return rows.map(mapTarget);
 }
 
 export async function addTarget(url: string, label: string): Promise<Target> {
-  const client = convexClient();
-  if (client) {
-    const id = (await client.mutation(internal.targets.add, {
-      url,
-      label,
-      authorized: true,
-    })) as string;
-    const rows = (await client.query(internal.targets.list, {})) as ConvexTarget[];
-    const row = rows.find((item) => item._id === id);
-    if (!row) throw new Error("Failed to store target.");
-    return {
-      id: row._id,
-      url: row.url,
-      label: row.label,
-      authorized: row.authorized,
-      sample: row.sample,
-      createdAt: row.createdAt,
-    };
-  }
-  await ensureSqlSeed();
-  const existing = await sql<TargetRow>("select * from targets where url = $1", [
-    url,
-  ]);
-  if (existing[0]) return mapTarget(existing[0]);
-  const target: Target = {
-    id: newId("tgt"),
-    url,
-    label,
-    authorized: true,
-    sample: false,
-    createdAt: Date.now(),
-  };
-  await sql(
-    `insert into targets (id, url, label, authorized, sample, created_at)
-     values ($1,$2,$3,$4,$5,$6)`,
-    [
-      target.id,
-      target.url,
-      target.label,
-      target.authorized,
-      target.sample,
-      target.createdAt,
-    ],
+  return withStore(
+    async (client) => {
+      const id = (await client.mutation(internal.targets.add, {
+        url,
+        label,
+        authorized: true,
+      })) as string;
+      const rows = (await client.query(internal.targets.list, {})) as ConvexTarget[];
+      const row = rows.find((item) => item._id === id);
+      if (!row) throw new Error("Failed to store target.");
+      return mapConvexTarget(row);
+    },
+    async () => {
+      await ensureSqlSeed();
+      const existing = await sql<TargetRow>("select * from targets where url = $1", [
+        url,
+      ]);
+      if (existing[0]) return mapTarget(existing[0]);
+      const target: Target = {
+        id: newId("tgt"),
+        url,
+        label,
+        authorized: true,
+        sample: false,
+        createdAt: Date.now(),
+      };
+      await sql(
+        `insert into targets (id, url, label, authorized, sample, created_at)
+         values ($1,$2,$3,$4,$5,$6)`,
+        [
+          target.id,
+          target.url,
+          target.label,
+          target.authorized,
+          target.sample,
+          target.createdAt,
+        ],
+      );
+      return target;
+    },
+    () => memoryAddTarget(url, label),
   );
-  return target;
 }
 
 export async function listScans(): Promise<Scan[]> {
-  const client = convexClient();
-  if (client) {
-    await client.mutation(internal.seed.ensureSampleData, {});
-    const rows = (await client.query(internal.scans.list, {})) as ConvexScan[];
-    return rows.map((row) => ({
-      id: row._id,
-      targetId: row.targetId,
-      targetUrl: row.targetUrl,
-      status: row.status,
-      stage: row.stage,
-      modules: row.modules,
-      mode: row.mode,
-      events: row.events,
-      startedAt: row.startedAt,
-      completedAt: row.completedAt,
-      error: row.error,
-    }));
-  }
-  await ensureSqlSeed();
-  const rows = await sql<ScanRow>(
-    "select * from scans order by started_at desc",
+  return withStore(
+    async (client) => {
+      await client.mutation(internal.seed.ensureSampleData, {});
+      const rows = (await client.query(internal.scans.list, {})) as ConvexScan[];
+      return rows.map(mapConvexScan);
+    },
+    async () => {
+      await ensureSqlSeed();
+      const rows = await sql<ScanRow>(
+        "select * from scans order by started_at desc",
+      );
+      return rows.map(mapScan);
+    },
+    memoryListScans,
   );
-  return rows.map(mapScan);
 }
 
 export async function getScan(scanId: string): Promise<Scan | null> {
   const scans = await listScans();
-  return scans.find((scan) => scan.id === scanId) ?? null;
+  return scans.find((scan) => scan.id === scanId) ?? memoryGetScan(scanId);
 }
 
 export async function createScan(input: {
@@ -342,68 +422,60 @@ export async function createScan(input: {
   modules: ScanModule[];
   mode: RunMode;
 }): Promise<Scan> {
-  const client = convexClient();
-  if (client) {
-    const id = (await client.mutation(internal.scans.create, {
-      targetId: input.targetId as never,
-      modules: input.modules,
-      mode: input.mode,
-    })) as string;
-    const scan = (await client.query(internal.scans.get, { scanId: id })) as
-      | ConvexScan
-      | null;
-    if (!scan) throw new Error("Failed to create scan.");
-    return {
-      id: scan._id,
-      targetId: scan.targetId,
-      targetUrl: scan.targetUrl,
-      status: scan.status,
-      stage: scan.stage,
-      modules: scan.modules,
-      mode: scan.mode,
-      events: scan.events,
-      startedAt: scan.startedAt,
-      completedAt: scan.completedAt,
-      error: scan.error,
-    };
-  }
-  const targets = await listTargets();
-  const target = targets.find((item) => item.id === input.targetId);
-  if (!target) throw new Error("Target not found.");
-  const scan: Scan = {
-    id: newId("scan"),
-    targetId: target.id,
-    targetUrl: target.url,
-    status: "queued",
-    stage: "Queued",
-    modules: input.modules,
-    mode: input.mode,
-    events: [
-      {
-        at: Date.now(),
+  return withStore(
+    async (client) => {
+      const id = (await client.mutation(internal.scans.create, {
+        targetId: input.targetId as never,
+        modules: input.modules,
+        mode: input.mode,
+      })) as string;
+      const scan = (await client.query(internal.scans.get, { scanId: id })) as
+        | ConvexScan
+        | null;
+      if (!scan) throw new Error("Failed to create scan.");
+      return mapConvexScan(scan);
+    },
+    async () => {
+      const targets = await listTargets();
+      const target = targets.find((item) => item.id === input.targetId);
+      if (!target) throw new Error("Target not found.");
+      const scan: Scan = {
+        id: newId("scan"),
+        targetId: target.id,
+        targetUrl: target.url,
+        status: "queued",
         stage: "Queued",
-        message: "Scan queued for authorized target.",
-        partner: "convex",
-      },
-    ],
-    startedAt: Date.now(),
-  };
-  await sql(
-    `insert into scans (id, target_id, target_url, status, stage, modules, mode, events, started_at)
-     values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9)`,
-    [
-      scan.id,
-      scan.targetId,
-      scan.targetUrl,
-      scan.status,
-      scan.stage,
-      JSON.stringify(scan.modules),
-      scan.mode,
-      JSON.stringify(scan.events),
-      scan.startedAt,
-    ],
+        modules: input.modules,
+        mode: input.mode,
+        events: [
+          {
+            at: Date.now(),
+            stage: "Queued",
+            message: "Scan queued for authorized target.",
+            partner: "convex",
+          },
+        ],
+        startedAt: Date.now(),
+      };
+      await sql(
+        `insert into scans (id, target_id, target_url, status, stage, modules, mode, events, started_at)
+         values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9)`,
+        [
+          scan.id,
+          scan.targetId,
+          scan.targetUrl,
+          scan.status,
+          scan.stage,
+          JSON.stringify(scan.modules),
+          scan.mode,
+          JSON.stringify(scan.events),
+          scan.startedAt,
+        ],
+      );
+      return scan;
+    },
+    () => memoryCreateScan(input),
   );
-  return scan;
 }
 
 export async function appendScanEvent(
@@ -416,81 +488,72 @@ export async function appendScanEvent(
     error?: string;
   },
 ): Promise<void> {
-  const client = convexClient();
-  if (client) {
-    await client.mutation(internal.scans.appendEvent, {
-      scanId: scanId as never,
-      stage: update.stage,
-      status: update.status,
-      message: update.message,
-      partner: update.partner,
-      error: update.error,
-    });
-    return;
-  }
-  const rows = await sql<ScanRow>("select * from scans where id = $1", [scanId]);
-  const scan = rows[0] ? mapScan(rows[0]) : null;
-  if (!scan) throw new Error("Scan not found.");
-  const events = [
-    ...scan.events,
-    {
-      at: Date.now(),
-      stage: update.stage,
-      message: update.message,
-      partner: update.partner,
+  await withStore(
+    async (client) => {
+      await client.mutation(internal.scans.appendEvent, {
+        scanId: scanId as never,
+        stage: update.stage,
+        status: update.status,
+        message: update.message,
+        partner: update.partner,
+        error: update.error,
+      });
     },
-  ];
-  const completedAt =
-    update.status === "complete" || update.status === "failed"
-      ? Date.now()
-      : (scan.completedAt ?? null);
-  await sql(
-    `update scans set stage = $2, status = $3, events = $4::jsonb, error = $5, completed_at = $6 where id = $1`,
-    [
-      scanId,
-      update.stage,
-      update.status,
-      JSON.stringify(events),
-      update.error ?? null,
-      completedAt,
-    ],
+    async () => {
+      const rows = await sql<ScanRow>("select * from scans where id = $1", [scanId]);
+      const scan = rows[0] ? mapScan(rows[0]) : null;
+      if (!scan) throw new Error("Scan not found.");
+      const events = [
+        ...scan.events,
+        {
+          at: Date.now(),
+          stage: update.stage,
+          message: update.message,
+          partner: update.partner,
+        },
+      ];
+      const completedAt =
+        update.status === "complete" || update.status === "failed"
+          ? Date.now()
+          : (scan.completedAt ?? null);
+      await sql(
+        `update scans set stage = $2, status = $3, events = $4::jsonb, error = $5, completed_at = $6 where id = $1`,
+        [
+          scanId,
+          update.stage,
+          update.status,
+          JSON.stringify(events),
+          update.error ?? null,
+          completedAt,
+        ],
+      );
+    },
+    () => memoryAppendScanEvent(scanId, update),
   );
 }
 
 export async function listFindings(scanId?: string): Promise<Finding[]> {
-  const client = convexClient();
-  if (client) {
-    await client.mutation(internal.seed.ensureSampleData, {});
-    const rows = (await client.query(
-      internal.findings.list,
-      scanId ? { scanId: scanId as never } : {},
-    )) as ConvexFinding[];
-    return rows.map((row) => ({
-      id: row._id,
-      scanId: row.scanId,
-      targetId: row.targetId,
-      targetUrl: row.targetUrl,
-      severity: row.severity,
-      category: row.category,
-      title: row.title,
-      summary: row.summary,
-      evidence: row.evidence,
-      affected: row.affected,
-      remediation: row.remediation,
-      status: row.status,
-      source: row.source,
-      simulated: row.simulated,
-      createdAt: row.createdAt,
-    }));
-  }
-  await ensureSqlSeed();
-  const rows = scanId
-    ? await sql<FindingRow>(
-        "select * from findings where scan_id = $1 order by created_at desc",
-        [scanId],
-      )
-    : await sql<FindingRow>("select * from findings order by created_at desc");
-  return rows.map(mapFinding);
+  return withStore(
+    async (client) => {
+      await client.mutation(internal.seed.ensureSampleData, {});
+      const rows = (await client.query(
+        internal.findings.list,
+        scanId ? { scanId: scanId as never } : {},
+      )) as ConvexFinding[];
+      return rows.map(mapConvexFinding);
+    },
+    async () => {
+      await ensureSqlSeed();
+      const rows = scanId
+        ? await sql<FindingRow>(
+            "select * from findings where scan_id = $1 order by created_at desc",
+            [scanId],
+          )
+        : await sql<FindingRow>("select * from findings order by created_at desc");
+      return rows.map(mapFinding);
+    },
+    () => memoryListFindings(scanId),
+  );
 }
 
 export async function insertFindings(
@@ -498,64 +561,79 @@ export async function insertFindings(
   drafts: FindingDraft[],
 ): Promise<void> {
   if (drafts.length === 0) return;
-  const client = convexClient();
-  if (client) {
-    await client.mutation(internal.findings.insertMany, {
-      scanId: scanId as never,
-      findings: drafts,
-    });
-    return;
-  }
-  const scan = await getScan(scanId);
-  if (!scan) throw new Error("Scan not found.");
-  for (const draft of drafts) {
-    await sql(
-      `insert into findings (id, scan_id, target_id, target_url, severity, category, title, summary, evidence, affected, remediation, status, source, simulated, created_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-      [
-        newId("fnd"),
-        scan.id,
-        scan.targetId,
-        scan.targetUrl,
-        draft.severity,
-        draft.category,
-        draft.title,
-        draft.summary,
-        draft.evidence,
-        draft.affected,
-        draft.remediation,
-        "Open",
-        draft.source,
-        draft.simulated,
-        Date.now(),
-      ],
-    );
-  }
+  await withStore(
+    async (client) => {
+      await client.mutation(internal.findings.insertMany, {
+        scanId: scanId as never,
+        findings: drafts,
+      });
+    },
+    async () => {
+      const scan = await getScan(scanId);
+      if (!scan) throw new Error("Scan not found.");
+      for (const draft of drafts) {
+        await sql(
+          `insert into findings (id, scan_id, target_id, target_url, severity, category, title, summary, evidence, affected, remediation, status, source, simulated, created_at)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+          [
+            newId("fnd"),
+            scan.id,
+            scan.targetId,
+            scan.targetUrl,
+            draft.severity,
+            draft.category,
+            draft.title,
+            draft.summary,
+            draft.evidence,
+            draft.affected,
+            draft.remediation,
+            "Open",
+            draft.source,
+            draft.simulated,
+            Date.now(),
+          ],
+        );
+      }
+    },
+    () => memoryInsertFindings(scanId, drafts),
+  );
 }
 
 export async function updateFindingStatus(
   findingId: string,
   status: TriageStatus,
 ): Promise<void> {
-  const client = convexClient();
-  if (client) {
-    await client.mutation(internal.findings.updateStatus, {
-      findingId: findingId as never,
-      status,
-    });
-    return;
-  }
-  await sql("update findings set status = $2 where id = $1", [
-    findingId,
-    status,
-  ]);
+  await withStore(
+    async (client) => {
+      await client.mutation(internal.findings.updateStatus, {
+        findingId: findingId as never,
+        status,
+      });
+    },
+    async () => {
+      await sql("update findings set status = $2 where id = $1", [
+        findingId,
+        status,
+      ]);
+    },
+    () => memoryUpdateFindingStatus(findingId, status),
+  );
 }
 
 export async function getWorkbenchSnapshot() {
-  const [targets, scans, findings] = await Promise.all([
-    listTargets(),
-    listScans(),
-    listFindings(),
-  ]);
-  return { targets, scans, findings };
+  try {
+    const [targets, scans, findings] = await Promise.all([
+      listTargets(),
+      listScans(),
+      listFindings(),
+    ]);
+    return { targets, scans, findings };
+  } catch (error) {
+    logFallback("workbench snapshot", error);
+    return {
+      targets: memoryListTargets(),
+      scans: memoryListScans(),
+      findings: memoryListFindings(),
+    };
+  }
 }
